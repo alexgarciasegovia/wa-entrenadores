@@ -1,4 +1,4 @@
-/* App Entrenadores WA · Fase 1 */
+/* App WA · Entrenadores y Club de competición */
 (function () {
   const API = window.API;
   const $app = document.getElementById('app');
@@ -25,7 +25,7 @@
     ? `<div class="avatar ${cls || ''}" style="background-image:url('${esc(p.photo_url)}')"></div>`
     : `<div class="avatar ${cls || ''}" style="background:${esc(p ? p.color : '#333')}">${esc(p ? initials(p.name) : '?')}</div>`;
   const COLORS = ['#E53935', '#D81B60', '#8E24AA', '#5E35B1', '#3949AB', '#1E88E5', '#039BE5', '#00ACC1', '#00897B', '#43A047', '#7CB342', '#C0CA33', '#FDD835', '#FFB300', '#FB8C00', '#F4511E', '#6D4C41', '#757575'];
-  const LOGO = { wa: 'assets/logo-wa.png', wla: 'assets/logo-wla.png' };
+  const LOGO = { wa: 'assets/logo-wa.png', wla: 'assets/logo-wla.png', club: 'assets/logo-club.png' };
 
   function toast(msg, err) {
     const t = document.getElementById('toast');
@@ -36,11 +36,10 @@
 
   function sheet(html, mount) {
     $sheet.innerHTML = `<div class="overlay"><div class="sheet">
-      <div class="sheet-head"><button class="sheet-back" type="button">‹ Atrás</button><span class="grab"></span><button class="sheet-x" type="button" aria-label="Cerrar">✕</button></div>
+      <div class="sheet-head"><span class="grab"></span><button class="sheet-x" type="button" aria-label="Cerrar">✕</button></div>
       <div class="sheet-body">${html}</div></div></div>`;
     const ov = $sheet.firstChild, sh = ov.querySelector('.sheet'), head = ov.querySelector('.sheet-head');
     ov.addEventListener('click', (e) => { if (e.target === ov) closeSheet(); });
-    head.querySelector('.sheet-back').onclick = closeSheet;
     head.querySelector('.sheet-x').onclick = closeSheet;
     // Deslizar hacia abajo desde la cabecera para cerrar
     let y0 = null, dy = 0;
@@ -99,13 +98,15 @@
     let profiles = [];
     try { profiles = await API.loginProfiles(); } catch (e) { fail(e); }
     $app.innerHTML = `<div class="login">
-      <div class="logos"><img src="${LOGO.wa}" alt="WA Training Center"><img src="${LOGO.wla}" alt="Weightlifting Academy"></div>
+      <div class="logos"><img src="${LOGO.wa}" alt="WA Training Center"><img src="${LOGO.wla}" alt="Weightlifting Academy"><img src="${LOGO.club}" alt="Club competición"></div>
       ${API.demo ? `<div class="demo-banner"><b>Modo demo.</b> Los datos solo se guardan en este navegador. PIN de prueba: <b>123456</b> · código de invitación: <b>DEMO1234</b></div>` : ''}
       <h1>¿Quién eres?</h1><p class="sub">Toca tu perfil para entrar</p>
-      <div class="profiles">${profiles.map((p) => `
+      ${[profiles.filter((p) => p.role !== 'athlete'), profiles.filter((p) => p.role === 'athlete')].map((grp, gi) => grp.length ? `
+      ${gi ? '<div class="section-title" style="text-align:center">Atletas · Club competición</div>' : ''}
+      <div class="profiles">${grp.map((p) => `
         <button class="profile-tile" data-id="${p.id}">${avatar(p)}<div class="name">${esc(p.name)}</div>
-        ${!p.has_account ? '<span class="badge warn">Primer acceso</span>' : p.role === 'admin' ? '<span class="badge accent" style="background:#fff;color:#000">Admin</span>' : '<span class="badge">Entrenador</span>'}</button>`).join('')}
-      </div>
+        ${!p.has_account ? '<span class="badge warn">Primer acceso</span>' : p.role === 'admin' ? '<span class="badge accent" style="background:#fff;color:#000">Admin</span>' : p.role === 'athlete' ? '<span class="badge">Atleta</span>' : '<span class="badge">Entrenador</span>'}</button>`).join('')}
+      </div>` : '').join('')}
       ${!profiles.length ? '<p class="empty-state">No hay perfiles todavía. Revisa la configuración de Supabase.</p>' : ''}
     </div>`;
     on($app, '.profile-tile', 'click', (el) => {
@@ -161,8 +162,8 @@
     $app.innerHTML = `<div class="login">
       <h1>Hola, ${esc(firstName(S.me.name))}</h1><p class="sub">Elige el centro</p>
       <div class="centers">${mine.map((c) => `
-        <button class="center-card ${c.id}" data-id="${c.id}"><img src="${LOGO[c.id]}" alt=""><div><h2>${esc(c.name)}</h2>
-        <div class="muted small">${c.id === 'wa' ? 'CrossFit · Hyrox · Endurance' : 'Halterofilia'}</div></div></button>`).join('')}
+        <button class="center-card ${c.id}" data-id="${c.id}"><img src="${LOGO[c.id]}" alt=""><div><div class="role-tag">${c.id === 'club' ? 'Atleta' : 'Entrenador'}</div><h2>${esc(c.name)}</h2>
+        <div class="muted small">${c.id === 'wa' ? 'CrossFit · Hyrox · Endurance' : c.id === 'wla' ? 'Halterofilia' : 'Entreno, competiciones y equipo'}</div></div></button>`).join('')}
       </div>
       <button class="btn ghost block" style="margin-top:24px" id="out">Cerrar sesión</button></div>`;
     on($app, '.center-card', 'click', (el) => { sessionStorage.setItem('wa_center_chosen', '1'); enterCenter(el.dataset.id); });
@@ -175,8 +176,10 @@
     document.body.className = 'c-' + id;
     $app.innerHTML = '<div class="splash"><img src="' + LOGO[id] + '" alt=""></div>';
     try {
-      [S.profiles, S.types, S.template] = await Promise.all([API.profiles(), API.classTypes(id), API.template(id)]);
+      if (id === 'club') { S.wla = null; S.types = []; S.template = []; [S.profiles] = await Promise.all([API.profiles(), loadWla()]); }
+      else [S.profiles, S.types, S.template] = await Promise.all([API.profiles(), API.classTypes(id), API.template(id)]);
     } catch (e) { return fail(e); }
+    if (id === 'club' && S.me.role === 'athlete') setTimeout(checkAthleteOnboarding, 400);
     if (!location.hash || location.hash === '#') location.hash = '#/hoy';
     else route();
   }
@@ -189,6 +192,13 @@
     { id: 'incidencias', label: 'Incidencias', ic: '⚠️' },
     { id: 'gestion', label: 'Gestión', ic: '⚙️', admin: true },
   ];
+  const TABS_CLUB = [
+    { id: 'entreno', label: 'Entreno', ic: '🏋️' },
+    { id: 'competiciones', label: 'Competiciones', ic: '🏆' },
+    { id: 'equipo', label: 'Equipo', ic: '👥' },
+    { id: 'incidencias', label: 'Incidencias', ic: '⚠️' },
+    { id: 'gestion', label: 'Gestión', ic: '⚙️', admin: true },
+  ];
   window.addEventListener('hashchange', () => { if (S.me && S.center) route(); });
 
   function shell(tab, inner) {
@@ -196,12 +206,15 @@
     const multi = myCenters().length > 1;
     $app.innerHTML = `
       <header class="topbar">
-        <button class="brand grow" id="brand"><img src="${LOGO[S.center]}" alt=""><div style="min-width:0"><b>${esc(c.name)}</b>${multi ? '<div class="swap">Cambiar de centro ⇄</div>' : ''}</div></button>
+        <button class="brand grow" id="brand"><img src="${LOGO[S.center]}" alt=""><div style="min-width:0"><b>${esc(c.id === 'club' ? 'Club competición' : c.name)}</b>${multi ? '<div class="swap">Cambiar de centro ⇄</div>' : ''}</div></button>
         ${API.demo ? '<span class="badge warn">DEMO</span>' : ''}
+        <button class="bell" id="bell" title="Avisos">🔔<span class="bell-n hidden" id="belln"></span></button>
         <a href="#/perfil" class="me-btn ${tab === 'perfil' ? 'on' : ''}" title="Mi perfil">${avatar(S.me)}</a>
       </header>
       <main class="main" id="main">${inner}</main>
-      <nav class="tabbar">${TABS.filter((t) => !t.admin || isAdmin()).map((t) => `<a href="#/${t.id}" class="${t.id === tab ? 'on' : ''}"><span class="ic">${t.ic}</span>${t.label}</a>`).join('')}</nav>`;
+      <nav class="tabbar">${(S.center === 'club' ? TABS_CLUB : TABS).filter((t) => !t.admin || isAdmin()).map((t) => `<a href="#/${t.id}" class="${t.id === tab ? 'on' : ''}"><span class="ic">${t.ic}</span>${t.label}</a>`).join('')}</nav>`;
+    document.getElementById('bell').onclick = bellSheet;
+    refreshBell();
     if (multi) document.getElementById('brand').onclick = () => { sessionStorage.removeItem('wa_center_chosen'); location.hash = ''; renderCenterPicker(); };
     return document.getElementById('main');
   }
@@ -210,6 +223,14 @@
     closeSheet();
     const tab = (location.hash.replace(/^#\/?/, '').split('/')[0]) || 'hoy';
     try {
+      if (S.center === 'club') {
+        if (tab === 'competiciones') return await viewComps();
+        if (tab === 'equipo') return await viewTeam();
+        if (tab === 'incidencias') return await viewIncidents();
+        if (tab === 'perfil') return await viewProfile();
+        if (tab === 'gestion' && isAdmin()) return await viewAdmin();
+        return await viewClub();
+      }
       if (tab === 'entrenadores') return await viewCoaches();
       if (tab === 'clases') return await viewClasses();
       if (tab === 'gestion' && isAdmin()) return await viewAdmin();
@@ -229,20 +250,21 @@
     S.specials = specials;
     return assigns;
   }
-  function daySlots(date, assigns) {
+  function daySlots(date, assigns, ctr, tpl) {
+    const C = ctr || S.center, T = tpl || S.template;
     const wd = weekday(date);
-    const sp = specialOf(date);
+    const sp = specialOf(date, C);
     if (sp && sp.kind === 'closed') return [];
     if (sp && sp.kind === 'special') {
-      return assigns.filter((a) => a.date === date && a.center_id === S.center && a.class_type_id)
+      return assigns.filter((a) => a.date === date && a.center_id === C && a.class_type_id)
         .map((a) => ({ date, start_time: a.start_time, end_time: a.end_time, class_type_id: a.class_type_id, coach_id: a.coach_id, extra: true }))
         .sort((a, b) => a.start_time.localeCompare(b.start_time));
     }
-    const list = S.template.filter((t) => t.weekday === wd).map((t) => {
-      const a = assigns.find((x) => x.date === date && x.start_time === t.start_time && x.center_id === S.center);
+    const list = T.filter((t) => t.weekday === wd).map((t) => {
+      const a = assigns.find((x) => x.date === date && x.start_time === t.start_time && x.center_id === C);
       return { date, start_time: t.start_time, end_time: a ? a.end_time : t.end_time, class_type_id: (a && a.class_type_id) || t.class_type_id, coach_id: a ? a.coach_id : null };
     });
-    assigns.filter((a) => a.date === date && a.center_id === S.center && a.class_type_id && !list.some((s) => s.start_time === a.start_time))
+    assigns.filter((a) => a.date === date && a.center_id === C && a.class_type_id && !list.some((s) => s.start_time === a.start_time))
       .forEach((a) => list.push({ date, start_time: a.start_time, end_time: a.end_time, class_type_id: a.class_type_id, coach_id: a.coach_id, extra: true }));
     return list.sort((a, b) => a.start_time.localeCompare(b.start_time));
   }
@@ -493,7 +515,7 @@
   // Repinta la pantalla de fondo sin cerrar la hoja abierta
   function refreshBehind() {
     const tab = (location.hash.replace(/^#\/?/, '').split('/')[0]) || 'hoy';
-    const fn = { clases: viewClasses, hoy: viewToday }[tab];
+    const fn = S.center === 'club' ? (tab === 'entreno' || tab === 'hoy' ? viewClub : null) : { clases: viewClasses, hoy: viewToday }[tab];
     if (fn) fn().catch(() => {});
   }
   async function copyText(txt) {
@@ -507,6 +529,7 @@
 
   // ---------------------------------------------------------------- PERFIL
   async function viewProfile() {
+    if (S.me.role === 'athlete') return viewAthleteProfile();
     const d = today();
     const assigns = await loadRange(d, addDays(d, 30));
     const mine = assigns.filter((a) => a.coach_id === S.me.id && !isClosed(a.date, a.center_id)).sort((a, b) => (a.date + a.start_time).localeCompare(b.date + b.start_time));
@@ -561,8 +584,9 @@
 
   // ---------------------------------------------------------------- GESTIÓN (admins)
   async function viewAdmin() {
-    const sub = location.hash.split('/')[2] || 'horas';
-    const tabs = `<div class="toolbar"><div class="seg scroll">${[['horas', 'Horas'], ['equipo', 'Equipo'], ['tipos', 'Tipos'], ['horario', 'Horario base']].map(([k, l]) => `<button data-sub="${k}" class="${k === sub ? 'on' : ''}">${l}</button>`).join('')}</div></div>`;
+    const club = S.center === 'club';
+    const sub = club ? 'equipo' : location.hash.split('/')[2] || 'horas';
+    const tabs = `<div class="toolbar"><div class="seg scroll">${(club ? [['equipo', 'Equipo']] : [['horas', 'Horas'], ['equipo', 'Equipo'], ['tipos', 'Tipos'], ['horario', 'Horario base']]).map(([k, l]) => `<button data-sub="${k}" class="${k === sub ? 'on' : ''}">${l}</button>`).join('')}</div></div>`;
     if (sub === 'horas') return adminHours(tabs);
     if (sub === 'tipos') return adminTypes(tabs);
     if (sub === 'horario') return adminTemplate(tabs);
@@ -573,13 +597,16 @@
   async function adminTeam(tabs) {
     [S.profiles] = await Promise.all([API.profiles()]);
     const codes = await API.inviteCodes();
-    const cname = (id) => (id === 'wa' ? 'WA' : 'WLA');
-    const row = (p) => `<button class="slot" data-p="${p.id}" style="${p.active ? '' : 'opacity:.5'}">${avatar(p)}<div class="grow"><b>${esc(p.name)}</b> ${p.role === 'admin' ? '<span class="badge accent">Admin</span>' : ''}
-      <div class="small muted">${p.role === 'admin' ? 'Los dos centros' : p.centers.map(cname).join(' + ') || 'Sin centro'} · ${!p.active ? 'Desactivado' : p.user_id || p.has_account ? 'Cuenta activa' : 'Pendiente · código ' + esc(codes[p.id] || '')}</div></div><span class="muted">›</span></button>`;
+    const cname = (id) => ({ wa: 'WA', wla: 'WLA', club: 'Club' }[id] || id);
+    const row = (p) => `<button class="slot" data-p="${p.id}" style="${p.active ? '' : 'opacity:.5'}">${avatar(p)}<div class="grow"><b>${esc(p.name)}</b> ${p.role === 'admin' ? '<span class="badge accent">Admin</span>' : p.role === 'athlete' ? '<span class="badge">Atleta</span>' : ''}
+      <div class="small muted">${p.role === 'admin' ? 'Todos los sectores' : p.centers.map(cname).join(' + ') || 'Sin centro'} · ${!p.active ? 'Desactivado' : p.user_id || p.has_account ? 'Cuenta activa' : 'Pendiente · código ' + esc(codes[p.id] || '')}</div></div><span class="muted">›</span></button>`;
     const act = S.profiles.filter((p) => p.active), inact = S.profiles.filter((p) => !p.active);
+    const staff = act.filter((p) => p.role !== 'athlete'), aths = act.filter((p) => p.role === 'athlete');
+    const club = S.center === 'club';
+    const sec = (t, l) => `<div class="section-title">${t} (${l.length})</div><div class="list">${l.map(row).join('') || '<div class="card muted">Nadie todavía.</div>'}</div>`;
     const main = shell('gestion', `${tabs}
-      <button class="btn primary block" id="new">＋ Nuevo entrenador</button>
-      <div class="section-title">Activos (${act.length})</div><div class="list">${act.map(row).join('')}</div>
+      <button class="btn primary block" id="new">＋ ${club ? 'Nuevo atleta o admin' : 'Nuevo entrenador o admin'}</button>
+      ${club ? sec('Atletas', aths) + sec('Admins y entrenadores', staff) : sec('Admins y entrenadores', staff) + sec('Atletas', aths)}
       ${inact.length ? `<div class="section-title">Desactivados</div><div class="list">${inact.map(row).join('')}</div>` : ''}`);
     bindSub(main);
     main.querySelector('#new').onclick = () => profileSheet(null, codes);
@@ -588,21 +615,21 @@
 
   function shareCodeHtml(p, code) {
     const url = location.href.split('#')[0];
-    const msg = `Hola ${p.name}! Entra en la app de entrenadores WA: ${url}\nToca tu perfil (${p.name}) y usa este código de invitación: ${code}`;
+    const msg = `Hola ${p.name}! Entra en la app de WA: ${url}\nToca tu perfil (${p.name}) y usa este código de invitación: ${code}`;
     return `<div class="section-title">Código de invitación</div><div class="code">${esc(code)}</div>
       <div class="row" style="margin-top:8px"><a class="btn sm grow" target="_blank" rel="noopener" href="https://wa.me/?text=${encodeURIComponent(msg)}">Enviar por WhatsApp</a><button type="button" class="btn sm grow" data-copycode="${esc(msg)}">Copiar mensaje</button></div>`;
   }
 
   function profileSheet(p, codes) {
     const isNew = !p;
-    const v = p ? Object.assign({}, p) : { name: '', color: COLORS[Math.floor(Math.random() * COLORS.length)], role: 'coach', centers: [S.center], active: true };
+    const v = p ? Object.assign({}, p) : { name: '', color: COLORS[Math.floor(Math.random() * COLORS.length)], role: S.center === 'club' ? 'athlete' : 'coach', centers: [S.center], active: true };
     const hasAcc = p && (p.user_id || p.has_account);
-    sheet(`<h2>${isNew ? 'Nuevo entrenador' : esc(p.name)}</h2>
+    sheet(`<h2>${isNew ? 'Nuevo perfil' : esc(p.name)}</h2>
       <form id="f" style="margin-top:12px">
         <label class="field"><span>Nombre</span><input type="text" id="name" value="${esc(v.name)}" required></label>
         <div class="field"><span class="muted small">Color</span><div class="colors" id="colors" style="margin-top:6px">${COLORS.map((c) => `<button type="button" data-col="${c}" class="${c.toLowerCase() === v.color.toLowerCase() ? 'on' : ''}" style="background:${c}"></button>`).join('')}</div></div>
-        <label class="field" style="margin-top:12px"><span>Rol</span><select id="role"><option value="coach" ${v.role === 'coach' ? 'selected' : ''}>Entrenador</option><option value="admin" ${v.role === 'admin' ? 'selected' : ''}>Admin (todos los permisos)</option></select></label>
-        <div class="field checks"><span class="muted small">Acceso a centros</span>
+        <label class="field" style="margin-top:12px"><span>Rol</span><select id="role"><option value="coach" ${v.role === 'coach' ? 'selected' : ''}>Entrenador</option><option value="athlete" ${v.role === 'athlete' ? 'selected' : ''}>Atleta (club de competición)</option><option value="admin" ${v.role === 'admin' ? 'selected' : ''}>Admin (todos los permisos)</option></select></label>
+        <div class="field checks"><span class="muted small">Acceso a sectores</span>
           ${S.centers.map((c) => `<label><input type="checkbox" value="${c.id}" ${v.centers.includes(c.id) ? 'checked' : ''}> ${esc(c.name)}</label>`).join('')}</div>
         <button class="btn primary block">${isNew ? 'Crear y ver código' : 'Guardar cambios'}</button>
       </form>
@@ -613,6 +640,12 @@
       let color = v.color;
       on(s, '[data-col]', 'click', (el) => { color = el.dataset.col; s.querySelectorAll('[data-col]').forEach((b) => b.classList.toggle('on', b === el)); });
       on(s, '[data-copycode]', 'click', (el) => copyText(el.dataset.copycode));
+      const roleSel = s.querySelector('#role');
+      const syncRole = () => {
+        const ath = roleSel.value === 'athlete';
+        s.querySelectorAll('.checks input').forEach((i) => { if (ath) i.checked = i.value === 'club'; i.disabled = ath; });
+      };
+      roleSel.onchange = syncRole; syncRole();
       s.querySelector('#f').onsubmit = async (e) => {
         e.preventDefault();
         const data = { name: s.querySelector('#name').value.trim(), color, role: s.querySelector('#role').value, centers: [...s.querySelectorAll('.checks input:checked')].map((i) => i.value) };
@@ -895,7 +928,7 @@
     const rows = await monthRows(y, m);
     const by = {};
     rows.forEach((r) => { const o = (by[r.coach_id] = by[r.coach_id] || { total: 0, n: 0, wa: 0, wla: 0 }); o.total += r.minutes; o.n++; o[r.center_id] += r.minutes; });
-    const people = S.profiles.filter((p) => by[p.id] || p.active).sort((a, b) => ((by[b.id] || {}).total || 0) - ((by[a.id] || {}).total || 0));
+    const people = S.profiles.filter((p) => by[p.id] || (p.active && p.role !== 'athlete')).sort((a, b) => ((by[b.id] || {}).total || 0) - ((by[a.id] || {}).total || 0));
     const grand = rows.reduce((n, r) => n + r.minutes, 0);
     const main = shell('gestion', `${tabs}${monthPicker(y, m)}
       <div class="card row" style="margin-bottom:12px"><div class="grow"><b>Total ${MONTHS_L[m]} ${y}</b><div class="muted small">${rows.length} clases asignadas</div></div><b style="font-size:22px">${hfmt(grand)}</b></div>
@@ -976,6 +1009,444 @@
     doc.text(`Generado el ${fmtWhen(new Date().toISOString())} · App WA Entrenadores`, M, 290);
     const fname = `horas_${p.name.normalize('NFD').replace(/[^\w]/g, '')}_${y}-${pad(m + 1)}.pdf`;
     doc.save(fname); toast('PDF descargado');
+  }
+
+  // =====================================================================
+  //  FASE 3 · CLUB DE COMPETICIÓN
+  // =====================================================================
+  const CATS = { M: ['60', '65', '70', '75', '85', '95', '110', '+110'], F: ['49', '53', '57', '61', '69', '77', '86', '+86'] };
+  const catLabel = (c) => (c ? (c[0] === '+' ? c : '-' + c) + ' kg' : 'Sin categoría');
+  const sexLabel = (x) => (x === 'M' ? 'Masculino' : x === 'F' ? 'Femenino' : '');
+  const catFor = (sex, bw) => { const l = CATS[sex]; if (!l || !bw) return ''; return l.find((c) => c[0] !== '+' && bw <= +c) || l[l.length - 1]; };
+  const kg = (n) => (n == null || n === '' ? '—' : String(Math.round(n * 10) / 10).replace('.', ',') + ' kg');
+  const num = (v) => { const x = parseFloat(String(v == null ? '' : v).replace(',', '.')); return isFinite(x) && x > 0 ? Math.round(x * 10) / 10 : null; };
+  const total = (st) => (st && st.snatch_rm && st.cj_rm ? +st.snatch_rm + +st.cj_rm : null);
+  const FIELD = { bodyweight: 'Peso corporal', snatch_rm: 'RM arrancada', cj_rm: 'RM dos tiempos' };
+  const athletes = () => S.profiles.filter((p) => p.role === 'athlete' && p.active).sort((a, b) => a.name.localeCompare(b.name));
+  const fmtDateY = (s) => fmtLong(s) + ' ' + s.slice(0, 4);
+
+  async function loadWla() {
+    if (S.wla) return S.wla;
+    const [types, template] = await Promise.all([API.classTypes('wla'), API.template('wla')]);
+    return (S.wla = { types, template });
+  }
+  // Clase del día del club = la clase de halterofilia de ese día en Weightlifting Academy
+  function clubClass(date, assigns) {
+    const sp = specialOf(date, 'wla');
+    if (sp && sp.kind === 'closed') return { closed: sp.reason };
+    const slots = daySlots(date, assigns, 'wla', S.wla.template);
+    const tt = (id) => S.wla.types.find((t) => t.id === id);
+    const count = {};
+    slots.forEach((x) => { const t = tt(x.class_type_id); if (t && t.name.toUpperCase() !== 'OPEN') count[t.id] = (count[t.id] || 0) + 1; });
+    const ids = Object.keys(count).sort((a, b) => (tt(a).name.toUpperCase() === 'HALTEROFILIA') - (tt(b).name.toUpperCase() === 'HALTEROFILIA') || count[b] - count[a]);
+    const type = ids.length ? tt(ids[0]) : null;
+    return { type, times: type ? slots.filter((x) => x.class_type_id === type.id).map((x) => x.start_time) : [] };
+  }
+  const clubDates = (mon) => [0, 1, 2, 3, 4].map((i) => addDays(mon, i));
+
+  async function viewClub() {
+    // Solo de lunes a viernes: si caemos en fin de semana, saltamos según la dirección
+    if (weekday(S.date) > 5) S.date = S.lastClub && S.date < S.lastClub ? addDays(monday(S.date), 4) : addDays(monday(S.date), 7);
+    S.lastClub = S.date;
+    await loadWla();
+    const range = S.view.clubRange || 'day';
+    const mon = monday(S.date), dates = clubDates(mon), fri = dates[4];
+    const [assigns, works, cdays] = await Promise.all([loadRange(mon, fri, 'wla'), API.workouts('wla', mon, fri), API.clubDays(mon, fri)]);
+    const wOf = (d, t) => t && works.find((w) => w.date === d && w.class_type_id === t.id);
+    const cOf = (d) => cdays.find((x) => x.date === d);
+    const pill = (t) => (t ? `<span class="pill" style="background:${esc(t.color)};color:#fff">${esc(t.name)}</span>` : '<span class="pill" style="background:#333">Clase sin definir</span>');
+    let body;
+    if (range === 'day') {
+      body = `<div class="daychips">${dates.map((d) => `<button data-day="${d}" class="${d === S.date ? 'on' : ''} ${d === today() ? 'today' : ''}"><small>${DAYS_S[weekday(d)]}</small>${parse(d).getDate()}</button>`).join('')}</div><div id="clubday"></div>`;
+    } else {
+      body = `<div class="list">${dates.map((d) => {
+        const cc = clubClass(d, assigns), w = wOf(d, cc.type), c = cOf(d);
+        return `<button class="slot" data-open="${d}"><div class="grow"><b class="${d === today() ? 'today' : ''}">${fmtLong(d)}</b>
+          <div class="row" style="margin-top:6px;flex-wrap:wrap">${cc.closed ? `<span class="badge">🔒 Cerrado</span>` : pill(cc.type)}
+          ${!cc.closed ? `<span class="muted small">${w && w.published ? '✓ Entreno' : 'Entreno pendiente'}${c && (c.published || isAdmin()) && (c.extra || c.notes) ? ' · ' + (c.published ? '✓ Extra' : 'Extra en borrador') : ''}</span>` : ''}</div></div><span class="muted">›</span></button>`;
+      }).join('')}</div>`;
+    }
+    const main = shell('entreno', `
+      <div class="toolbar"><div class="seg" id="rng"><button data-r="day" class="${range === 'day' ? 'on' : ''}">Día</button><button data-r="week" class="${range === 'week' ? 'on' : ''}">Semana</button></div></div>
+      <div class="toolbar">${weekNav(range).replace(fmtShort(addDays(mon, 5)), fmtShort(fri))}</div>${body}`);
+    on(main, '#rng button', 'click', (el) => { S.view.clubRange = el.dataset.r; saveView(); viewClub(); });
+    bindWeekNav(main, range, viewClub);
+    on(main, '[data-open]', 'click', (el) => { S.date = el.dataset.open; S.view.clubRange = 'day'; saveView(); viewClub(); });
+    if (range === 'day') renderClubDay(main.querySelector('#clubday'), S.date, clubClass(S.date, assigns), wOf(S.date, clubClass(S.date, assigns).type), cOf(S.date));
+  }
+
+  function renderClubDay(box, date, cc, w, cd) {
+    const t = cc.type;
+    const pub = w && w.published;
+    const hasExtra = cd && (cd.extra || cd.notes);
+    box.innerHTML = `<h2 style="margin:4px 0 10px">${fmtLong(date)}</h2>
+      ${cc.closed ? `<div class="closed-banner"><b>🔒 Cerrado</b><span>${esc(cc.closed)}</span></div>` : `
+      <div class="card">
+        <div class="row" style="flex-wrap:wrap">${t ? `<span class="pill" style="background:${esc(t.color)};color:#fff">${esc(t.name)}</span>` : '<span class="pill" style="background:#333">Clase sin definir</span>'}
+          <span class="muted small grow">Clase del día de Weightlifting Academy</span></div>
+        ${cc.times.length ? `<div class="muted small" style="margin-top:8px">🕒 Horarios: ${cc.times.join(' · ')}</div>` : ''}
+        ${pub || (isAdmin() && w && w.content) ? `${!pub ? '<p class="badge warn" style="display:inline-block;margin:10px 0 0">Borrador · solo lo ven los admins</p>' : ''}<div class="workout-text" style="margin-top:10px">${esc(w.content)}</div>
+          ${pub ? '<button class="btn white block sm" style="margin-top:10px" id="copyw">⧉ Copiar entreno</button>' : ''}`
+          : `<p class="muted" style="margin:10px 0 0">El entreno de la clase aún no está publicado.${isAdmin() ? ' Se escribe en Weightlifting Academy › Clases.' : ''}</p>`}
+      </div>
+      <div class="section-title row"><span class="grow">💪 Extra competición</span>${isAdmin() ? '<button class="icon-btn" id="editx" title="Editar">✏️</button>' : ''}</div>
+      <div id="extra">${hasExtra && (cd.published || isAdmin()) ? `${!cd.published ? '<p class="badge warn" style="display:inline-block;margin:0 0 8px">Borrador · solo lo ven los admins</p>' : ''}
+          ${cd.extra ? `<div class="workout-text extra">${esc(cd.extra)}</div>` : ''}
+          ${cd.notes ? `<div class="card notes" style="margin-top:8px"><b class="small">🗒️ Explicaciones</b><div style="white-space:pre-wrap;margin-top:4px">${esc(cd.notes)}</div></div>` : ''}
+          ${isAdmin() && cd.published ? '<button class="btn ghost block sm" style="margin-top:8px" id="unpubx">Despublicar extra</button>' : ''}`
+        : `<div class="card muted">${isAdmin() ? 'Sin extra para este día. Pulsa ✏️ para escribirlo.' : 'Hoy no hay extra publicado.'}</div>`}</div>
+      <div class="section-title">Comentarios</div><div id="ccom"><p class="muted small">Cargando…</p></div>`}`;
+    const $ = (id) => box.querySelector('#' + id);
+    if ($('copyw')) $('copyw').onclick = () => copyText(w.content);
+    if ($('editx')) $('editx').onclick = () => clubExtraSheet(date, cd);
+    if ($('unpubx')) $('unpubx').onclick = async () => { try { await API.saveClubDay(Object.assign({}, cd, { published: false, updated_by: S.me.id })); toast('Extra despublicado'); viewClub(); } catch (e) { fail(e); } };
+    if ($('ccom')) renderClubComments($('ccom'), date);
+  }
+
+  function clubExtraSheet(date, cd) {
+    sheet(`<h2>Extra competición</h2><p class="muted small">${fmtLong(date)} · solo lo ven los atletas del club cuando lo publicas.</p>
+      <label class="field" style="margin-top:12px"><span>Extra (fuerza, cargas…)</span><textarea id="ex" style="min-height:180px" placeholder="p. ej. Sentadilla trasera 5x3 al 80%">${esc(cd ? cd.extra : '')}</textarea></label>
+      <label class="field"><span>Explicaciones / notas para los atletas</span><textarea id="no" style="min-height:110px" placeholder="Comentarios sobre las cargas, técnica…">${esc(cd ? cd.notes : '')}</textarea></label>
+      <div class="actions"><button class="btn" id="draft">Guardar borrador</button><button class="btn primary" id="pub">Publicar</button></div>`, (s) => {
+      const save = async (pub) => {
+        const extra = s.querySelector('#ex').value, notes = s.querySelector('#no').value;
+        if (pub && !extra.trim() && !notes.trim()) return toast('Está vacío', true);
+        try { await API.saveClubDay({ date, extra, notes, published: pub, updated_by: S.me.id }); toast(pub ? 'Extra publicado' : 'Guardado como borrador'); closeSheet(); viewClub(); } catch (e) { fail(e); }
+      };
+      s.querySelector('#draft').onclick = () => save(false);
+      s.querySelector('#pub').onclick = () => save(true);
+      setTimeout(() => s.querySelector('#ex').focus(), 50);
+    });
+  }
+
+  async function renderClubComments(box, date) {
+    let list;
+    try { list = await API.clubComments(date); } catch (e) { box.innerHTML = `<p class="muted small">${esc(e.message)}</p>`; return; }
+    let vis = 'public';
+    box.innerHTML = `<div class="list">${list.map((c) => { const a = profById(c.author_id); const mine = c.author_id === S.me.id; return `
+        <div class="comment ${c.visibility === 'private' ? 'private' : ''}" data-cid="${c.id}">${avatar(a)}<div class="grow"><div class="row" style="flex-wrap:wrap"><b>${esc(a ? a.name : '¿?')}</b>${c.visibility === 'private' ? '<span class="badge warn">🔒 Privado</span>' : ''}<span class="muted small">${fmtWhen(c.created_at)}${c.updated_at ? ' · editado' : ''}</span></div>
+          <div class="cbody">${esc(c.body)}</div>
+          ${mine ? `<div class="row" style="margin-top:4px"><button class="linkbtn" data-ced="${c.id}">Editar</button><button class="linkbtn danger" data-cdel="${c.id}">Borrar</button></div>` : ''}</div></div>`; }).join('') || '<p class="muted small">Aún no hay comentarios.</p>'}</div>
+      <form id="cform" style="margin-top:10px">
+        <div class="seg" id="vis" style="margin-bottom:8px"><button type="button" data-v="public" class="on">👥 Público (equipo)</button><button type="button" data-v="private">🔒 Privado (solo admins)</button></div>
+        <div class="row" style="align-items:flex-end"><textarea id="ctext" class="grow" rows="2" placeholder="¿Cómo te ha ido? Cargas, sensaciones…" style="min-height:46px"></textarea><button class="btn primary">Enviar</button></div></form>`;
+    on(box, '#vis [data-v]', 'click', (el) => { vis = el.dataset.v; box.querySelectorAll('#vis button').forEach((b) => b.classList.toggle('on', b === el)); });
+    box.querySelector('#cform').onsubmit = async (e) => {
+      e.preventDefault(); const t = box.querySelector('#ctext').value.trim(); if (!t) return;
+      try { await API.addClubComment(date, S.me.id, t, vis); toast(vis === 'private' ? 'Comentario privado enviado a los admins' : 'Comentario publicado'); renderClubComments(box, date); } catch (err) { fail(err); }
+    };
+    on(box, '[data-cdel]', 'click', async (el) => { try { await API.deleteClubComment(el.dataset.cdel); renderClubComments(box, date); } catch (e) { fail(e); } });
+    on(box, '[data-ced]', 'click', (el) => {
+      const c = list.find((x) => x.id === el.dataset.ced); const wrap = box.querySelector(`[data-cid="${c.id}"] .cbody`);
+      wrap.innerHTML = `<textarea style="min-height:60px">${esc(c.body)}</textarea><div class="row" style="margin-top:6px"><button class="btn sm" data-x>Cancelar</button><button class="btn sm primary" data-ok>Guardar</button></div>`;
+      wrap.querySelector('[data-x]').onclick = () => renderClubComments(box, date);
+      wrap.querySelector('[data-ok]').onclick = async () => { const t = wrap.querySelector('textarea').value.trim(); if (!t) return; try { await API.updateClubComment(c.id, t); renderClubComments(box, date); } catch (e) { fail(e); } };
+    });
+  }
+
+  // ---------------------------------------------------------------- COMPETICIONES
+  const resSummary = (att) => {
+    const best = (l) => Math.max(0, ...(l || []).filter((x) => x && x.ok && x.kg).map((x) => +x.kg));
+    const sn = best(att && att.sn), cj = best(att && att.cj);
+    return { sn, cj, total: sn && cj ? sn + cj : 0 };
+  };
+  const attemptsHtml = (att) => {
+    const row = (l) => [0, 1, 2].map((i) => { const x = (l || [])[i]; return x && x.kg ? `<span class="att ${x.ok ? 'ok' : x.ok === false ? 'ko' : ''}">${String(x.kg).replace('.', ',')}</span>` : '<span class="att">—</span>'; }).join('');
+    const r = resSummary(att);
+    return `<div class="atts"><div><span class="muted small">Arrancada</span>${row(att && att.sn)}<b>${r.sn ? kg(r.sn) : '—'}</b></div>
+      <div><span class="muted small">Dos tiempos</span>${row(att && att.cj)}<b>${r.cj ? kg(r.cj) : '—'}</b></div>
+      <div class="tot"><span>Total</span><b>${r.total ? kg(r.total) : '—'}</b></div></div>`;
+  };
+  const compDateBox = (c) => { const d = parse(c.date); return `<div class="datebox"><b>${d.getDate()}</b><small>${MONTHS[d.getMonth()]}</small></div>`; };
+
+  async function viewComps() {
+    const f = S.view.compF || 'next';
+    const all = await API.competitions();
+    const td = today();
+    const list = all.filter((c) => f === 'all' || (f === 'next' ? c.date >= td : c.date < td));
+    if (f !== 'next') list.reverse();
+    const main = shell('competiciones', `
+      ${isAdmin() ? '<button class="btn primary block" id="new">＋ Nueva competición</button>' : ''}
+      <div class="toolbar" style="margin-top:12px"><div class="seg" id="cf">${[['next', 'Próximas'], ['past', 'Pasadas'], ['all', 'Todas']].map(([k, l]) => `<button data-f="${k}" class="${k === f ? 'on' : ''}">${l}</button>`).join('')}</div></div>
+      <div class="list">${list.map((c) => { const mine = c.athletes.includes(S.me.id); return `
+        <button class="slot comp ${c.date < td ? 'past' : ''}" data-c="${c.id}">${compDateBox(c)}<div class="grow"><b>${esc(c.name)}</b>
+          <div class="muted small">${[c.kind, c.location, c.time].filter(Boolean).map(esc).join(' · ')} · ${c.date.slice(0, 4)}</div>
+          <div class="row" style="margin-top:6px;flex-wrap:wrap;gap:4px">${c.athletes.map(profById).filter(Boolean).map((p) => `<span class="chip-ath">${avatar(p, 'xs')}${esc(firstName(p.name))}</span>`).join('') || '<span class="muted small">Sin participantes</span>'}</div>
+          ${mine ? '<span class="badge accent" style="margin-top:6px;display:inline-block">Participas</span>' : ''}</div><span class="muted">›</span></button>`; }).join('') || `<div class="empty-state">${f === 'next' ? 'No hay competiciones próximas.' : 'No hay competiciones.'}</div>`}</div>`);
+    if (main.querySelector('#new')) main.querySelector('#new').onclick = () => compEditSheet(null);
+    on(main, '[data-f]', 'click', (el) => { S.view.compF = el.dataset.f; saveView(); viewComps(); });
+    on(main, '[data-c]', 'click', (el) => compSheet(all.find((c) => c.id === el.dataset.c)));
+  }
+
+  async function compSheet(c) {
+    const td = today();
+    let res = [];
+    try { res = await API.results(isAdmin() ? null : S.me.id); } catch (e) { /* sin resultados */ }
+    const mine = c.athletes.includes(S.me.id);
+    const rOf = (pid) => res.find((r) => r.competition_id === c.id && r.profile_id === pid);
+    sheet(`<div class="row">${compDateBox(c)}<div class="grow"><h2>${esc(c.name)}</h2><div class="muted small">${fmtDateY(c.date)}${c.time ? ' · ' + c.time : ''}</div></div></div>
+      <div class="card" style="margin-top:12px">${c.kind ? `<div><span class="muted small">Tipo</span><div>${esc(c.kind)}</div></div>` : ''}
+        ${c.location ? `<div style="margin-top:8px"><span class="muted small">Lugar</span><div>📍 ${esc(c.location)}</div></div>` : ''}
+        ${c.notes ? `<div style="margin-top:8px"><span class="muted small">Información</span><div style="white-space:pre-wrap">${esc(c.notes)}</div></div>` : ''}
+        ${!c.kind && !c.location && !c.notes ? '<span class="muted">Sin más información.</span>' : ''}</div>
+      <div class="section-title">Participantes (${c.athletes.length})</div>
+      <div class="list">${c.athletes.map(profById).filter(Boolean).map((p) => `<div class="card"><div class="row">${avatar(p)}<div class="grow"><b>${esc(p.name)}</b><div class="muted small">${sexLabel(p.sex)}${p.category ? ' · ' + catLabel(p.category) : ''}</div></div></div>
+        ${(isAdmin() || p.id === S.me.id) && rOf(p.id) ? attemptsHtml(rOf(p.id).attempts) : ''}</div>`).join('') || '<p class="muted">Todavía no hay participantes.</p>'}</div>
+      ${mine && c.date <= td ? `<button class="btn primary block" style="margin-top:14px" id="myres">${rOf(S.me.id) ? '✏️ Editar mis resultados' : '📝 Poner mis resultados'}</button>` : ''}
+      ${mine && c.date > td ? '<p class="muted small" style="margin-top:12px">El día de la competición podrás poner aquí (o en tu perfil) tus resultados.</p>' : ''}
+      ${isAdmin() ? '<div class="actions" style="margin-top:14px"><button class="btn danger" id="del">Borrar</button><button class="btn" id="edit">✏️ Editar</button></div>' : ''}`, (s) => {
+      if (s.querySelector('#myres')) s.querySelector('#myres').onclick = () => resultSheet(c, rOf(S.me.id), () => compSheet(c));
+      if (s.querySelector('#edit')) s.querySelector('#edit').onclick = () => compEditSheet(c);
+      if (s.querySelector('#del')) s.querySelector('#del').onclick = async () => {
+        if (!(await confirmSheet('Borrar competición', `Se borra "${c.name}" y los resultados que hayan puesto los atletas.`, 'Borrar', true))) return;
+        try { await API.deleteCompetition(c.id); toast('Competición borrada'); route(); } catch (e) { fail(e); }
+      };
+    });
+  }
+
+  function compEditSheet(c) {
+    const v = c || { date: today(), time: '', name: '', kind: '', location: '', notes: '', athletes: [] };
+    const aths = athletes();
+    sheet(`<h2>${c ? 'Editar competición' : 'Nueva competición'}</h2><form id="f" style="margin-top:12px">
+      <label class="field"><span>Nombre</span><input type="text" id="name" value="${esc(v.name)}" required placeholder="p. ej. Campeonato de España"></label>
+      <div class="row"><label class="field grow"><span>Fecha</span><input type="date" id="date" value="${esc(v.date)}" required></label><label class="field grow"><span>Hora</span><input type="time" id="time" value="${esc(v.time || '')}"></label></div>
+      <label class="field"><span>Tipo</span><input type="text" id="kind" list="kinds" value="${esc(v.kind || '')}" placeholder="Autonómico, Nacional, Liga…"><datalist id="kinds"><option>Autonómico</option><option>Nacional</option><option>Internacional</option><option>Liga</option><option>Copa</option><option>Máster</option><option>Sub-15 / Sub-17</option><option>Sub-20 / Sub-23</option></datalist></label>
+      <label class="field"><span>Lugar</span><input type="text" id="loc" value="${esc(v.location || '')}" placeholder="Ciudad, pabellón…"></label>
+      <label class="field"><span>Información (opcional)</span><textarea id="notes" style="min-height:80px" placeholder="Pesaje, horarios, qué llevar…">${esc(v.notes || '')}</textarea></label>
+      <div class="field"><span class="muted small">Participantes</span>
+        <div class="list checks" id="aths" style="margin-top:6px">${aths.map((p) => `<label class="ath-opt"><input type="checkbox" value="${p.id}" ${v.athletes.includes(p.id) ? 'checked' : ''}>${avatar(p, 'xs')}<span class="grow">${esc(p.name)}</span><span class="muted small">${p.sex || ''} ${p.category ? catLabel(p.category) : ''}</span></label>`).join('') || '<p class="muted small">Todavía no hay atletas. Créalos en Gestión.</p>'}</div></div>
+      <button class="btn primary block" style="margin-top:12px">Guardar</button></form>`, (s) => {
+      s.querySelector('#f').onsubmit = async (e) => {
+        e.preventDefault();
+        const $ = (id) => s.querySelector('#' + id).value.trim();
+        const data = { id: c && c.id, date: $('date'), time: $('time'), name: $('name'), kind: $('kind'), location: $('loc'), notes: $('notes'), created_by: S.me.id };
+        if (!data.name || !data.date) return toast('Pon nombre y fecha', true);
+        try { await API.saveCompetition(data, [...s.querySelectorAll('#aths input:checked')].map((i) => i.value)); toast('Competición guardada'); closeSheet(); route(); } catch (err) { fail(err); }
+      };
+    });
+  }
+
+  function resultSheet(c, r, after, pid) {
+    const who = pid || S.me.id;
+    const att = JSON.parse(JSON.stringify((r && r.attempts) || {}));
+    ['sn', 'cj'].forEach((k) => { att[k] = [0, 1, 2].map((i) => (att[k] || [])[i] || { kg: null, ok: null }); });
+    const block = (k, title) => `<div class="section-title">${title}</div>${att[k].map((x, i) => `
+      <div class="row att-row" data-k="${k}" data-i="${i}"><span class="muted" style="width:62px">${i + 1}º intento</span>
+        <input type="text" inputmode="decimal" class="grow" placeholder="kg" value="${x.kg != null ? String(x.kg).replace('.', ',') : ''}">
+        <div class="seg"><button type="button" data-ok="1" class="${x.ok === true ? 'on okb' : ''}">✓ Válido</button><button type="button" data-ok="0" class="${x.ok === false ? 'on kob' : ''}">✗ Nulo</button></div></div>`).join('')}`;
+    sheet(`<h2>Mis resultados</h2><p class="muted small">${esc(c.name)} · ${fmtDateY(c.date)}. Solo los ves tú y los admins.</p>
+      ${block('sn', 'Arrancada')}${block('cj', 'Dos tiempos')}
+      <div class="card row" style="margin-top:14px"><div class="grow"><b>Total</b><div class="muted small" id="best"></div></div><b id="tot" style="font-size:22px">—</b></div>
+      <button class="btn primary block" style="margin-top:12px" id="save">Guardar resultados</button>`, (s) => {
+      const read = () => { s.querySelectorAll('.att-row').forEach((row) => { att[row.dataset.k][+row.dataset.i].kg = num(row.querySelector('input').value); }); };
+      const upd = () => { read(); const x = resSummary(att); s.querySelector('#tot').textContent = x.total ? kg(x.total) : '—'; s.querySelector('#best').textContent = `Mejor arrancada ${x.sn ? kg(x.sn) : '—'} · mejor dos tiempos ${x.cj ? kg(x.cj) : '—'}`; };
+      on(s, '.att-row input', 'input', upd);
+      on(s, '.att-row [data-ok]', 'click', (el) => {
+        const row = el.closest('.att-row'); const a = att[row.dataset.k][+row.dataset.i]; const v = el.dataset.ok === '1';
+        a.ok = a.ok === v ? null : v;
+        row.querySelectorAll('[data-ok]').forEach((b) => { const bv = b.dataset.ok === '1'; b.className = a.ok === bv ? 'on ' + (bv ? 'okb' : 'kob') : ''; });
+        upd();
+      });
+      upd();
+      s.querySelector('#save').onclick = async () => {
+        read();
+        try { await API.saveResult(c.id, who, att); toast('Resultados guardados'); closeSheet(); if (after) after(); else route(); } catch (e) { fail(e); }
+      };
+    });
+  }
+
+  // ---------------------------------------------------------------- EQUIPO (club)
+  async function viewTeam() {
+    S.profiles = await API.profiles();
+    const list = athletes();
+    const stats = isAdmin() ? await API.athleteStats() : [];
+    const stOf = (id) => stats.find((x) => x.profile_id === id);
+    const group = (sex, title) => { const l = list.filter((p) => (p.sex || '') === sex); return l.length ? `<div class="section-title">${title} (${l.length})</div><div class="list">${l.map((p) => { const st = stOf(p.id); return `
+      <button class="slot" data-a="${p.id}">${avatar(p)}<div class="grow"><b>${esc(p.name)}</b><div class="muted small">${sexLabel(p.sex) || 'Sin datos'}${p.category ? ' · ' + catLabel(p.category) : ''}</div>
+        ${isAdmin() ? `<div class="small" style="margin-top:2px">${st ? `⚖️ ${kg(st.bodyweight)} · Arr ${kg(st.snatch_rm)} · 2T ${kg(st.cj_rm)}` : '<span class="muted">Sin ficha</span>'}</div>` : ''}</div>
+        ${isAdmin() && total(st) ? `<div class="totbox"><small>Total</small><b>${String(total(st)).replace('.', ',')}</b></div>` : ''}${isAdmin() ? '<span class="muted">›</span>' : ''}</button>`; }).join('')}</div>` : ''; };
+    const main = shell('equipo', `<p class="muted small">Atletas del club de competición${isAdmin() ? '. Los pesos y RMs solo los veis los admins y cada atleta.' : '.'}</p>
+      ${group('F', 'Femenino')}${group('M', 'Masculino')}${group('', 'Sin datos todavía')}
+      ${!list.length ? '<div class="empty-state">Todavía no hay atletas.</div>' : ''}`);
+    if (isAdmin()) on(main, '[data-a]', 'click', (el) => athleteSheet(profById(el.dataset.a)));
+  }
+
+  async function athleteSheet(p) {
+    let st, log, res, comps;
+    try { [[st], log, res, comps] = await Promise.all([API.athleteStats(p.id), API.athleteLog(p.id), API.results(p.id), API.competitions()]); } catch (e) { return fail(e); }
+    const mine = comps.filter((c) => c.athletes.includes(p.id)).sort((a, b) => b.date.localeCompare(a.date));
+    sheet(`<div class="row">${avatar(p, 'lg')}<div class="grow"><h2>${esc(p.name)}</h2><div class="muted small">${sexLabel(p.sex) || 'Sin sexo'} · ${catLabel(p.category)}</div></div></div>
+      ${statsCard(st)}
+      <button class="btn block" style="margin-top:10px" id="edit">✏️ Editar ficha</button>
+      <div class="section-title">Competiciones</div>${compResultsHtml(mine, res, p.id)}
+      <div class="section-title">Historial</div>${logHtml(log, true)}`, (s) => {
+      s.querySelector('#edit').onclick = () => fichaSheet(p, st, false, () => athleteSheet(profById(p.id) || p));
+      bindLog(s, () => athleteSheet(p));
+      on(s, '[data-res]', 'click', (el) => resultSheet(mine.find((c) => c.id === el.dataset.res), res.find((r) => r.competition_id === el.dataset.res), () => athleteSheet(p), p.id));
+    });
+  }
+
+  const statsCard = (st) => `<div class="stats">
+      <div><small>Peso corporal</small><b>${kg(st && st.bodyweight)}</b></div>
+      <div><small>RM arrancada</small><b>${kg(st && st.snatch_rm)}</b></div>
+      <div><small>RM dos tiempos</small><b>${kg(st && st.cj_rm)}</b></div>
+      <div class="tot"><small>Total olímpico</small><b>${kg(total(st))}</b></div></div>`;
+
+  const logHtml = (log, canDel) => (log.length ? `<div class="list">${log.map((l) => `<div class="hrow logrow"><span class="grow"><b>${FIELD[l.field]}</b>: ${l.old_value != null ? `de ${kg(l.old_value)} a <b>${kg(l.new_value)}</b>` : `<b>${kg(l.new_value)}</b> (primer registro)`}<div class="muted small">${fmtDateY(iso(new Date(l.created_at)))}</div></span>${canDel ? `<button class="icon-btn" data-dellog="${l.id}" title="Borrar">🗑</button>` : ''}</div>`).join('')}</div>` : '<div class="card muted">Sin cambios registrados todavía.</div>');
+  const bindLog = (root, after) => on(root, '[data-dellog]', 'click', async (el) => {
+    if (!(await confirmSheet('Borrar del historial', 'Se quita esta línea del historial (no cambia tu ficha actual).', 'Borrar', true))) return after();
+    try { await API.deleteAthleteLog(el.dataset.dellog); toast('Borrado del historial'); after(); } catch (e) { fail(e); }
+  });
+  function compResultsHtml(list, res, pid) {
+    const td = today();
+    if (!list.length) return '<div class="card muted">No está inscrito en ninguna competición.</div>';
+    return `<div class="list">${list.map((c) => { const r = res.find((x) => x.competition_id === c.id && x.profile_id === pid); const can = c.date <= td; return `
+      <div class="card"><div class="row">${compDateBox(c)}<div class="grow"><b>${esc(c.name)}</b><div class="muted small">${[c.kind, c.location].filter(Boolean).map(esc).join(' · ')}${c.date > td ? ' · próxima' : ''}</div></div></div>
+        ${r ? attemptsHtml(r.attempts) : ''}
+        ${can ? `<button class="btn sm ${r ? 'ghost' : 'primary'} block" style="margin-top:8px" data-res="${c.id}">${r ? '✏️ Editar resultados' : '📝 Poner resultados'}</button>` : ''}</div>`; }).join('')}</div>`;
+  }
+
+  // Ficha: sexo, categoría, peso y RMs (cada cambio queda en el historial)
+  function fichaSheet(p, st, onboarding, after) {
+    const self = p.id === S.me.id;
+    let sex = p.sex || '';
+    sheet(`<h2>${onboarding ? '¡Bienvenido/a al club! Completa tu ficha' : self ? 'Mi ficha de atleta' : 'Ficha de ' + esc(p.name)}</h2>
+      <p class="muted small">El equipo solo ve tu nombre, sexo y categoría. El peso y los RMs solo los ves tú y los admins.</p>
+      <form id="f" style="margin-top:12px">
+        <div class="field"><span class="muted small">Sexo</span><div class="seg" id="sex" style="margin-top:6px;display:flex"><button type="button" data-s="F" class="grow ${sex === 'F' ? 'on' : ''}">Femenino</button><button type="button" data-s="M" class="grow ${sex === 'M' ? 'on' : ''}">Masculino</button></div></div>
+        <label class="field" style="margin-top:12px"><span>Peso corporal actual (kg)</span><input type="text" inputmode="decimal" id="bw" value="${st && st.bodyweight != null ? String(st.bodyweight).replace('.', ',') : ''}" placeholder="p. ej. 62,5"></label>
+        <label class="field"><span>Categoría de peso (IWF)</span><select id="cat"></select><small class="muted" id="hint"></small></label>
+        <div class="row"><label class="field grow"><span>RM arrancada (kg)</span><input type="text" inputmode="decimal" id="sn" value="${st && st.snatch_rm != null ? String(st.snatch_rm).replace('.', ',') : ''}"></label>
+          <label class="field grow"><span>RM dos tiempos (kg)</span><input type="text" inputmode="decimal" id="cj" value="${st && st.cj_rm != null ? String(st.cj_rm).replace('.', ',') : ''}"></label></div>
+        <div class="card row"><b class="grow">Total olímpico</b><b id="tot" style="font-size:22px">—</b></div>
+        <button class="btn primary block" style="margin-top:12px">Guardar</button>
+        ${onboarding ? '<button type="button" class="btn ghost block" style="margin-top:8px" id="later">Más tarde</button>' : ''}</form>`, (s) => {
+      const $ = (id) => s.querySelector('#' + id);
+      let cat = p.category || '';
+      const fillCats = () => {
+        const l = CATS[sex] || [];
+        if (cat && !l.includes(cat)) cat = '';
+        $('cat').innerHTML = `<option value="">${sex ? 'Elige tu categoría' : 'Primero elige el sexo'}</option>` + l.map((c) => `<option value="${c}" ${c === cat ? 'selected' : ''}>${catLabel(c)}</option>`).join('');
+        const sug = catFor(sex, num($('bw').value));
+        $('hint').textContent = sug ? `Según tu peso te corresponde ${catLabel(sug)}` : '';
+        if (!cat && sug) { cat = sug; $('cat').value = sug; }
+      };
+      const upd = () => { const t = (num($('sn').value) || 0) + (num($('cj').value) || 0); $('tot').textContent = num($('sn').value) && num($('cj').value) ? kg(t) : '—'; };
+      on(s, '#sex [data-s]', 'click', (el) => { sex = el.dataset.s; s.querySelectorAll('#sex button').forEach((b) => b.classList.toggle('on', b === el)); fillCats(); });
+      $('cat').onchange = (e) => (cat = e.target.value);
+      $('bw').oninput = fillCats; $('sn').oninput = upd; $('cj').oninput = upd;
+      fillCats(); upd();
+      if ($('later')) $('later').onclick = () => { try { sessionStorage.setItem('wa_onb_later', '1'); } catch (e) {} closeSheet(); };
+      $('f').onsubmit = async (e) => {
+        e.preventDefault();
+        if (!sex) return toast('Elige el sexo', true);
+        const nst = { bodyweight: num($('bw').value), snatch_rm: num($('sn').value), cj_rm: num($('cj').value) };
+        try {
+          if (self) await API.updateMyAthlete({ sex, category: cat }); else await API.updateProfile(p.id, { sex, category: cat || null });
+          const changed = !st || ['bodyweight', 'snatch_rm', 'cj_rm'].some((k) => (st[k] == null ? null : +st[k]) !== nst[k]);
+          if (changed) await API.saveAthleteStats(p.id, nst);
+          Object.assign(p, { sex, category: cat || null }); if (self) Object.assign(S.me, { sex, category: cat || null });
+          S.profiles = await API.profiles();
+          toast('Ficha guardada'); closeSheet(); if (after) after(); else route();
+        } catch (err) { fail(err); }
+      };
+    });
+  }
+
+  async function checkAthleteOnboarding() {
+    try { if (sessionStorage.getItem('wa_onb_later')) return; } catch (e) {}
+    try {
+      const [st] = await API.athleteStats(S.me.id);
+      if (!S.me.sex || !st) fichaSheet(S.me, st, true);
+    } catch (e) { /* nada */ }
+  }
+
+  async function viewAthleteProfile() {
+    const [[st], log, res, comps, incs] = await Promise.all([API.athleteStats(S.me.id), API.athleteLog(S.me.id), API.results(S.me.id), API.competitions(), API.incidents(S.center)]);
+    const mine = comps.filter((c) => c.athletes.includes(S.me.id));
+    const td = today();
+    const next = mine.filter((c) => c.date > td), done = mine.filter((c) => c.date <= td).sort((a, b) => b.date.localeCompare(a.date));
+    const myIncs = incs.filter((i) => i.created_by === S.me.id);
+    const pending = done.filter((c) => !res.some((r) => r.competition_id === c.id));
+    const main = shell('perfil', `
+      <div class="card row" style="gap:14px">${avatar(S.me, 'lg')}<div class="grow"><h2>${esc(S.me.name)}</h2>
+        <div class="muted small">Atleta · ${sexLabel(S.me.sex) || 'Sin sexo'} · ${catLabel(S.me.category)}</div>
+        ${S.me.email ? `<div class="muted small">${esc(S.me.email)}</div>` : ''}</div></div>
+      ${pending.length ? pending.map((c) => `<button class="card row pending" data-res="${c.id}" style="width:100%;text-align:left;margin-top:12px"><span style="font-size:26px">📝</span><div class="grow"><b>Pon tus resultados</b><div class="muted small">${esc(c.name)} · ${fmtShort(c.date)}</div></div><span class="muted">›</span></button>`).join('') : ''}
+      <div class="section-title">Mi ficha</div>${statsCard(st)}
+      <button class="btn primary block" style="margin-top:10px" id="edit">✏️ Actualizar peso / RMs</button>
+      <div class="section-title">Mi historial</div>${logHtml(log, true)}
+      <div class="section-title">Mis competiciones</div>
+      ${next.length ? `<div class="list">${next.map((c) => `<div class="card row">${compDateBox(c)}<div class="grow"><b>${esc(c.name)}</b><div class="muted small">${[c.kind, c.location, c.time].filter(Boolean).map(esc).join(' · ')}</div></div><span class="badge accent">Próxima</span></div>`).join('')}</div>` : ''}
+      ${done.length ? `<div style="margin-top:8px">${compResultsHtml(done, res, S.me.id)}</div>` : ''}
+      ${!mine.length ? '<div class="card muted">Todavía no estás inscrito en ninguna competición.</div>' : ''}
+      <div class="section-title">Mis incidencias</div>
+      ${myIncs.length ? `<div class="list">${myIncs.slice(0, 10).map((i) => `<button class="slot" data-myinc="${i.id}"><span class="typebar" style="background:${PRIO[i.priority][1]}"></span><div class="grow"><b>${esc(i.title)}</b><div class="muted small">${i.status === 'open' ? 'Abierta' : 'Cerrada'} · ${fmtWhen(i.created_at)}</div></div><span class="muted">›</span></button>`).join('')}</div>` : '<div class="card muted">No has creado incidencias.</div>'}
+      <div class="section-title">Mi color</div>
+      <div class="colors" id="colors">${COLORS.map((c) => `<button data-col="${c}" class="${c.toLowerCase() === (S.me.color || '').toLowerCase() ? 'on' : ''}" style="background:${c}"></button>`).join('')}</div>
+      <div class="section-title">Cuenta</div>
+      <div class="list"><button class="btn block" id="pin">🔑 Cambiar contraseña / PIN</button>
+      <button class="btn danger block" id="out">Cerrar sesión</button>
+      ${API.demo ? '<button class="btn ghost block sm" id="resetdemo">Borrar datos de la demo</button>' : ''}</div>`);
+    main.querySelector('#edit').onclick = () => fichaSheet(S.me, st, false, viewProfile);
+    bindLog(main, viewProfile);
+    on(main, '[data-res]', 'click', (el) => resultSheet(mine.find((c) => c.id === el.dataset.res), res.find((r) => r.competition_id === el.dataset.res), viewProfile));
+    on(main, '[data-myinc]', 'click', (el) => incidentSheet(myIncs.find((i) => i.id === el.dataset.myinc)));
+    on(main, '[data-col]', 'click', async (el) => {
+      try { await API.updateMyProfile({ color: el.dataset.col, photo_url: S.me.photo_url }); S.me.color = el.dataset.col; const p = profById(S.me.id); if (p) p.color = el.dataset.col; toast('Color guardado'); viewProfile(); } catch (e) { fail(e); }
+    });
+    main.querySelector('#pin').onclick = changePinSheet;
+    main.querySelector('#out').onclick = logout;
+    if (main.querySelector('#resetdemo')) main.querySelector('#resetdemo').onclick = () => { API.resetDemo(); location.hash = ''; location.reload(); };
+  }
+
+  // ---------------------------------------------------------------- CAMPANA (avisos)
+  async function refreshBell() {
+    try {
+      const n = await API.unreadCount(); const b = document.getElementById('belln');
+      if (b) { b.textContent = n > 99 ? '99+' : n; b.classList.toggle('hidden', !n); }
+    } catch (e) { /* sin avisos */ }
+  }
+  async function bellSheet() {
+    let list;
+    try { list = await API.notifications(); } catch (e) { return fail(e); }
+    const cName = (id) => { const c = S.centers.find((x) => x.id === id); return c ? c.name : ''; };
+    sheet(`<div class="row"><h2 class="grow">Avisos</h2></div>
+      ${list.length ? `<div class="row" style="margin:10px 0"><button class="btn sm grow" id="readall">✓ Marcar todas como leídas</button><button class="btn sm danger grow" id="delall">Borrar todas</button></div>` : ''}
+      <div class="list">${list.map((n) => { const a = profById(n.actor_id); return `
+        <button class="notif ${n.read_at ? '' : 'unread'}" data-n="${n.id}">${avatar(a)}<div class="grow" style="text-align:left">
+          <div><b>${esc(a ? a.name : 'Alguien')}</b> ha comentado en <b>${esc(n.label || 'un entreno')}</b>${n.private ? ' <span class="badge warn">🔒 Privado</span>' : ''}</div>
+          <div class="muted small">${esc(cName(n.center_id))}${n.date ? ' · ' + fmtLong(n.date) : ''} · ${fmtWhen(n.created_at)}</div>
+          ${n.body ? `<div class="nbody">“${esc(n.body)}”</div>` : ''}</div>${n.read_at ? '' : '<span class="udot"></span>'}</button>`; }).join('') || '<div class="empty-state">No tienes avisos. 🔕</div>'}</div>`, (s) => {
+      if (s.querySelector('#readall')) s.querySelector('#readall').onclick = async () => { try { await API.markAllRead(); refreshBell(); bellSheet(); } catch (e) { fail(e); } };
+      if (s.querySelector('#delall')) s.querySelector('#delall').onclick = async () => {
+        if (!(await confirmSheet('Borrar todos los avisos', 'Se borran todos tus avisos de la campana.', 'Borrar todas', true))) return bellSheet();
+        try { await API.deleteAllNotifications(); refreshBell(); toast('Avisos borrados'); } catch (e) { fail(e); }
+      };
+      on(s, '[data-n]', 'click', async (el) => {
+        const n = list.find((x) => x.id === el.dataset.n);
+        try { if (!n.read_at) await API.markRead(n.id); } catch (e) { /* nada */ }
+        closeSheet(); goToNotification(n);
+      });
+    });
+  }
+  async function goToNotification(n) {
+    if (!n.center_id || !n.date) return refreshBell();
+    if (!myCenters().some((c) => c.id === n.center_id)) return toast('No tienes acceso a ese sector', true);
+    S.date = n.date;
+    if (n.center_id === 'club') {
+      S.view.clubRange = 'day'; saveView();
+      if (S.center !== 'club') { sessionStorage.setItem('wa_center_chosen', '1'); history.replaceState(null, '', '#/entreno'); await enterCenter('club'); }
+      else if (location.hash !== '#/entreno') location.hash = '#/entreno'; else await viewClub();
+      setTimeout(() => { const c = document.getElementById('ccom'); if (c) c.scrollIntoView({ behavior: 'smooth' }); }, 700);
+      return;
+    }
+    if (S.center !== n.center_id) {
+      sessionStorage.setItem('wa_center_chosen', '1'); history.replaceState(null, '', '#/clases');
+      await enterCenter(n.center_id);
+      await new Promise((r) => setTimeout(r, 300));
+    } else refreshBell();
+    openWorkout(n.date, n.ref);
   }
 
   // ---------------------------------------------------------------- PWA
