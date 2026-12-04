@@ -184,6 +184,14 @@
       async markAllRead() { ok(await sb.from('notifications').update({ read_at: new Date().toISOString() }).is('read_at', null)); },
       async markRead(id) { ok(await sb.from('notifications').update({ read_at: new Date().toISOString() }).eq('id', id)); },
       async deleteAllNotifications() { ok(await sb.from('notifications').delete().not('id', 'is', null)); },
+      // ----- foto y nombre
+      async uploadAvatar(profileId, blob) {
+        const path = `${profileId}/${Date.now()}.jpg`;
+        const up = await sb.storage.from('avatares').upload(path, blob, { contentType: 'image/jpeg' });
+        if (up.error) throw new Error('No se pudo subir la foto: ' + up.error.message);
+        return sb.storage.from('avatares').getPublicUrl(path).data.publicUrl;
+      },
+      updateMyName: (name) => rpc('update_my_name', { p_name: name }),
     };
   }
 
@@ -312,7 +320,7 @@
         Object.assign(p, { has_account: false, pin: null, email: null, invite_code: Math.random().toString(16).slice(2, 10).toUpperCase() });
         save(); return p.invite_code;
       },
-      async updateMyProfile(patch) { Object.assign(me(), { color: patch.color || me().color, photo_url: patch.photo_url || null }); save(); },
+      async updateMyProfile(patch) { Object.assign(me(), { color: patch.color || me().color, photo_url: patch.photo_url || null }); try { save(); } catch (e) {} },
       async changePin(pin) { me().pin = pin; save(); },
       classTypes: (c) => wait(canSee(c) ? db.class_types.filter((t) => t.center_id === c).sort((a, b) => a.sort - b.sort) : []),
       async saveClassType(t) {
@@ -424,6 +432,8 @@
       async markAllRead() { db.notifications.forEach((n) => { if (n.profile_id === session && !n.read_at) n.read_at = nowIso(); }); save(); },
       async markRead(id) { const n = db.notifications.find((x) => x.id === id && x.profile_id === session); if (n) n.read_at = nowIso(); save(); },
       async deleteAllNotifications() { db.notifications = db.notifications.filter((n) => n.profile_id !== session); save(); },
+      uploadAvatar: (pid, blob) => new Promise((r) => { const fr = new FileReader(); fr.onload = () => r(fr.result); fr.readAsDataURL(blob); }),
+      async updateMyName(name) { const n = (name || '').trim(); if (!n || n.length > 40) throw new Error('El nombre debe tener entre 1 y 40 caracteres'); me().name = n; save(); },
       resetDemo() { localStorage.removeItem(KEY); setSession(null); },
     };
   }

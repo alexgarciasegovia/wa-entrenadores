@@ -545,6 +545,7 @@
       <div class="card row" style="gap:14px">${avatar(S.me, 'lg')}<div class="grow"><h2>${esc(S.me.name)}</h2>
         <div class="muted small">${S.me.role === 'admin' ? 'Administrador' : 'Entrenador'} · ${esc(centersTxt)}</div>
         ${S.me.email ? `<div class="muted small">${esc(S.me.email)}</div>` : ''}</div></div>
+      <button class="btn block" style="margin-top:10px" id="editme">📷 Cambiar foto o nombre</button>
       <div class="section-title">Mis próximos turnos</div>
       ${mine.length ? `<div class="list">${mine.slice(0, 12).map((a) => { const t = S.types.find((x) => x.id === a.class_type_id); return `<div class="card"><b>${fmtLong(a.date)}</b> · ${a.start_time}–${a.end_time}<div class="muted small">${esc(S.centers.find((c) => c.id === a.center_id).name)}${t ? ' · ' + esc(t.name) : ''}</div></div>`; }).join('')}</div>` : '<div class="card muted">No tienes turnos en los próximos 30 días.</div>'}
       <div class="section-title">Mis horas</div>
@@ -567,6 +568,7 @@
       try { await API.updateMyProfile({ color: el.dataset.col, photo_url: S.me.photo_url }); S.me.color = el.dataset.col; const p = profById(S.me.id); if (p) p.color = el.dataset.col; toast('Color guardado'); viewProfile(); } catch (e) { fail(e); }
     });
     main.querySelector('#pin').onclick = changePinSheet;
+    main.querySelector('#editme').onclick = editMeSheet;
     main.querySelector('#out').onclick = logout;
     if (main.querySelector('#center')) main.querySelector('#center').onclick = () => { sessionStorage.removeItem('wa_center_chosen'); location.hash = ''; renderCenterPicker(); };
     if (main.querySelector('#resetdemo')) main.querySelector('#resetdemo').onclick = () => { API.resetDemo(); location.hash = ''; location.reload(); };
@@ -1376,6 +1378,7 @@
       <div class="card row" style="gap:14px">${avatar(S.me, 'lg')}<div class="grow"><h2>${esc(S.me.name)}</h2>
         <div class="muted small">Atleta · ${sexLabel(S.me.sex) || 'Sin sexo'} · ${catLabel(S.me.category)}</div>
         ${S.me.email ? `<div class="muted small">${esc(S.me.email)}</div>` : ''}</div></div>
+      <button class="btn block" style="margin-top:10px" id="editme">📷 Cambiar foto o nombre</button>
       ${pending.length ? pending.map((c) => `<button class="card row pending" data-res="${c.id}" style="width:100%;text-align:left;margin-top:12px"><span style="font-size:26px">📝</span><div class="grow"><b>Pon tus resultados</b><div class="muted small">${esc(c.name)} · ${fmtShort(c.date)}</div></div><span class="muted">›</span></button>`).join('') : ''}
       <div class="section-title">Mi ficha</div>${statsCard(st)}
       <button class="btn primary block" style="margin-top:10px" id="edit">✏️ Actualizar peso / RMs</button>
@@ -1401,6 +1404,7 @@
       try { await API.updateMyProfile({ color: el.dataset.col, photo_url: S.me.photo_url }); S.me.color = el.dataset.col; const p = profById(S.me.id); if (p) p.color = el.dataset.col; toast('Color guardado'); viewProfile(); } catch (e) { fail(e); }
     });
     main.querySelector('#pin').onclick = changePinSheet;
+    main.querySelector('#editme').onclick = editMeSheet;
     main.querySelector('#out').onclick = logout;
     if (main.querySelector('#center')) main.querySelector('#center').onclick = () => { sessionStorage.removeItem('wa_center_chosen'); location.hash = ''; renderCenterPicker(); };
     if (main.querySelector('#resetdemo')) main.querySelector('#resetdemo').onclick = () => { API.resetDemo(); location.hash = ''; location.reload(); };
@@ -1453,6 +1457,46 @@
       await new Promise((r) => setTimeout(r, 300));
     } else refreshBell();
     openWorkout(n.date, n.ref);
+  }
+
+
+  // ---------------------------------------------------------------- FOTO Y NOMBRE
+  async function squareImage(file, size) {
+    const url = URL.createObjectURL(file);
+    try {
+      const img = await new Promise((res, rej) => { const i = new Image(); i.onload = () => res(i); i.onerror = rej; i.src = url; });
+      const side = Math.min(img.width, img.height);
+      const c = document.createElement('canvas'); c.width = c.height = size;
+      c.getContext('2d').drawImage(img, (img.width - side) / 2, (img.height - side) / 2, side, side, 0, 0, size, size);
+      return await new Promise((res) => c.toBlob(res, 'image/jpeg', 0.85));
+    } finally { URL.revokeObjectURL(url); }
+  }
+  function editMeSheet() {
+    let photo = S.me.photo_url || null, blob = null;
+    sheet(`<h2>Foto y nombre</h2>
+      <div style="display:flex;justify-content:center;margin:14px 0" id="pv">${avatar(S.me, 'xl')}</div>
+      <div class="row"><label class="btn grow">📷 Hacer foto o elegir<input type="file" id="ph" accept="image/*" hidden></label>
+        <button class="btn danger" id="rm" ${photo ? '' : 'disabled'}>Quitar foto</button></div>
+      <label class="field" style="margin-top:14px"><span>Nombre</span><input type="text" id="nm" maxlength="40" value="${esc(S.me.name)}"></label>
+      <button class="btn primary block" id="save">Guardar</button>`, (s) => {
+      const pv = () => { s.querySelector('#pv').innerHTML = avatar(Object.assign({}, S.me, { photo_url: blob ? URL.createObjectURL(blob) : photo }), 'xl'); s.querySelector('#rm').disabled = !(blob || photo); };
+      s.querySelector('#ph').onchange = async (e) => {
+        const f = e.target.files[0]; if (!f) return;
+        try { blob = await squareImage(f, 400); pv(); } catch (err) { toast('No se pudo leer la foto', true); }
+      };
+      s.querySelector('#rm').onclick = () => { blob = null; photo = null; pv(); };
+      s.querySelector('#save').onclick = async () => {
+        const name = s.querySelector('#nm').value.trim(); if (!name) return toast('Escribe tu nombre', true);
+        const b = s.querySelector('#save'); b.disabled = true; b.textContent = 'Guardando…';
+        try {
+          if (blob) photo = await API.uploadAvatar(S.me.id, blob);
+          if (photo !== (S.me.photo_url || null)) await API.updateMyProfile({ color: S.me.color, photo_url: photo });
+          if (name !== S.me.name) await API.updateMyName(name);
+          Object.assign(S.me, { name, photo_url: photo }); const p = profById(S.me.id); if (p) Object.assign(p, { name, photo_url: photo });
+          toast('Perfil actualizado'); closeSheet(); route();
+        } catch (err) { fail(err); b.disabled = false; b.textContent = 'Guardar'; }
+      };
+    });
   }
 
   // ---------------------------------------------------------------- PWA
