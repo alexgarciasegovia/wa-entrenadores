@@ -1,6 +1,6 @@
 // Service worker sencillo: siempre intenta la red primero (así ves la última versión)
 // y usa la copia guardada solo si no hay conexión.
-const CACHE = 'wa-coach-v1';
+const CACHE = 'wa-coach-v2';
 self.addEventListener('install', (e) => self.skipWaiting());
 self.addEventListener('activate', (e) => e.waitUntil(self.clients.claim()));
 self.addEventListener('fetch', (e) => {

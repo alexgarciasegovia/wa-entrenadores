@@ -35,11 +35,21 @@
   const fail = (e) => { console.error(e); toast(e.message || String(e), true); };
 
   function sheet(html, mount) {
-    $sheet.innerHTML = `<div class="overlay"><div class="sheet"><div class="grab"></div>${html}</div></div>`;
-    const ov = $sheet.firstChild;
+    $sheet.innerHTML = `<div class="overlay"><div class="sheet">
+      <div class="sheet-head"><button class="sheet-back" type="button">‹ Atrás</button><span class="grab"></span><button class="sheet-x" type="button" aria-label="Cerrar">✕</button></div>
+      <div class="sheet-body">${html}</div></div></div>`;
+    const ov = $sheet.firstChild, sh = ov.querySelector('.sheet'), head = ov.querySelector('.sheet-head');
     ov.addEventListener('click', (e) => { if (e.target === ov) closeSheet(); });
-    if (mount) mount(ov.querySelector('.sheet'));
-    return ov.querySelector('.sheet');
+    head.querySelector('.sheet-back').onclick = closeSheet;
+    head.querySelector('.sheet-x').onclick = closeSheet;
+    // Deslizar hacia abajo desde la cabecera para cerrar
+    let y0 = null, dy = 0;
+    head.addEventListener('touchstart', (e) => { y0 = e.touches[0].clientY; dy = 0; sh.style.transition = 'none'; }, { passive: true });
+    head.addEventListener('touchmove', (e) => { if (y0 == null) return; dy = Math.max(0, e.touches[0].clientY - y0); sh.style.transform = `translateY(${dy}px)`; }, { passive: true });
+    head.addEventListener('touchend', () => { if (y0 == null) return; y0 = null; sh.style.transition = ''; if (dy > 90) closeSheet(); else sh.style.transform = ''; });
+    const body = ov.querySelector('.sheet-body');
+    if (mount) mount(body);
+    return body;
   }
   function closeSheet() { $sheet.innerHTML = ''; }
   function confirmSheet(title, text, okLabel, danger) {
@@ -331,7 +341,7 @@
     const coaches = S.profiles.filter((p) => p.active && (p.role === 'admin' || p.centers.includes(S.center)));
     const t0 = typeById(slot.class_type_id);
     const draw = (s) => {
-      s.innerHTML = `<div class="grab"></div><h2>${fmtLong(slot.date)} · ${slot.start_time}–${slot.end_time}</h2>
+      s.innerHTML = `<h2>${fmtLong(slot.date)} · ${slot.start_time}–${slot.end_time}</h2>
         <label class="field" style="margin-top:12px"><span>Clase</span><select id="type">${S.types.filter((x) => x.active || x.id === slot.class_type_id).map((x) => `<option value="${x.id}" ${x.id === slot.class_type_id ? 'selected' : ''}>${esc(x.name)}</option>`).join('')}</select></label>
         <div class="row hidden" id="typeapply" style="margin:-4px 0 12px"><button class="btn sm grow" id="onlyone">Solo esta clase</button><button class="btn sm primary grow" id="allday">Todas las de ${t0 ? esc(t0.name) : 'este tipo'} del día</button></div>
         <div class="row" style="justify-content:space-between;margin:6px 0 8px"><b>Entrenador</b><span class="muted small">Horas: día · semana · mes</span></div>
@@ -415,7 +425,7 @@
     try { w = (await API.workouts(S.center, date, date)).find((x) => x.class_type_id === typeId); } catch (e) { return fail(e); }
     const draw = (s, editing) => {
       const published = w && w.published;
-      s.innerHTML = `<div class="grab"></div>
+      s.innerHTML = `
         <div class="row" style="margin-bottom:12px"><span class="pill" style="background:${esc(t.color)};color:#fff">${esc(t.name)}</span><span class="grow muted">${fmtLong(date)}</span>
           ${isAdmin() && !editing ? '<button class="icon-btn" id="edit" title="Editar">✏️</button>' : ''}</div>
         ${editing ? `<textarea id="txt" placeholder="Escribe aquí el entreno…">${esc(w ? w.content : '')}</textarea>
