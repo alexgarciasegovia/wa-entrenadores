@@ -70,6 +70,8 @@
   try { Object.assign(S.view, JSON.parse(localStorage.getItem('wa_view') || '{}')); } catch (e) {}
   const saveView = () => { try { localStorage.setItem('wa_view', JSON.stringify(S.view)); } catch (e) {} };
   const isAdmin = () => S.me && S.me.role === 'admin';
+  // Atleta del club: rol Atleta, o un entrenador que además tiene acceso al club (compite)
+  const isClubAthlete = (p) => !!p && p.role !== 'admin' && (p.role === 'athlete' || (p.centers || []).includes('club'));
   const myCenters = () => S.centers.filter((c) => isAdmin() || S.me.centers.includes(c.id));
   const typeById = (id) => S.types.find((t) => t.id === id);
   const profById = (id) => S.profiles.find((p) => p.id === id);
@@ -157,6 +159,7 @@
 
   // ---------------------------------------------------------------- CENTROS
   function renderCenterPicker() {
+    S.center = null; // evita que el cambio de dirección vuelva a pintar el centro anterior
     document.body.className = '';
     const mine = myCenters();
     $app.innerHTML = `<div class="login">
@@ -179,7 +182,7 @@
       if (id === 'club') { S.wla = null; S.types = []; S.template = []; [S.profiles] = await Promise.all([API.profiles(), loadWla()]); }
       else [S.profiles, S.types, S.template] = await Promise.all([API.profiles(), API.classTypes(id), API.template(id)]);
     } catch (e) { return fail(e); }
-    if (id === 'club' && S.me.role === 'athlete') setTimeout(checkAthleteOnboarding, 400);
+    if (id === 'club' && !isAdmin()) setTimeout(checkAthleteOnboarding, 400);
     if (!location.hash || location.hash === '#') location.hash = '#/hoy';
     else route();
   }
@@ -529,7 +532,7 @@
 
   // ---------------------------------------------------------------- PERFIL
   async function viewProfile() {
-    if (S.me.role === 'athlete') return viewAthleteProfile();
+    if (S.me.role === 'athlete' || (S.center === 'club' && !isAdmin())) return viewAthleteProfile();
     const d = today();
     const assigns = await loadRange(d, addDays(d, 30));
     const mine = assigns.filter((a) => a.coach_id === S.me.id && !isClosed(a.date, a.center_id)).sort((a, b) => (a.date + a.start_time).localeCompare(b.date + b.start_time));
@@ -601,7 +604,7 @@
     const row = (p) => `<button class="slot" data-p="${p.id}" style="${p.active ? '' : 'opacity:.5'}">${avatar(p)}<div class="grow"><b>${esc(p.name)}</b> ${p.role === 'admin' ? '<span class="badge accent">Admin</span>' : p.role === 'athlete' ? '<span class="badge">Atleta</span>' : ''}
       <div class="small muted">${p.role === 'admin' ? 'Todos los sectores' : p.centers.map(cname).join(' + ') || 'Sin centro'} · ${!p.active ? 'Desactivado' : p.user_id || p.has_account ? 'Cuenta activa' : 'Pendiente · código ' + esc(codes[p.id] || '')}</div></div><span class="muted">›</span></button>`;
     const act = S.profiles.filter((p) => p.active), inact = S.profiles.filter((p) => !p.active);
-    const staff = act.filter((p) => p.role !== 'athlete'), aths = act.filter((p) => p.role === 'athlete');
+    const staff = act.filter((p) => p.role !== 'athlete'), aths = act.filter(isClubAthlete);
     const club = S.center === 'club';
     const sec = (t, l) => `<div class="section-title">${t} (${l.length})</div><div class="list">${l.map(row).join('') || '<div class="card muted">Nadie todavía.</div>'}</div>`;
     const main = shell('gestion', `${tabs}
@@ -630,7 +633,8 @@
         <div class="field"><span class="muted small">Color</span><div class="colors" id="colors" style="margin-top:6px">${COLORS.map((c) => `<button type="button" data-col="${c}" class="${c.toLowerCase() === v.color.toLowerCase() ? 'on' : ''}" style="background:${c}"></button>`).join('')}</div></div>
         <label class="field" style="margin-top:12px"><span>Rol</span><select id="role"><option value="coach" ${v.role === 'coach' ? 'selected' : ''}>Entrenador</option><option value="athlete" ${v.role === 'athlete' ? 'selected' : ''}>Atleta (club de competición)</option><option value="admin" ${v.role === 'admin' ? 'selected' : ''}>Admin (todos los permisos)</option></select></label>
         <div class="field checks"><span class="muted small">Acceso a sectores</span>
-          ${S.centers.map((c) => `<label><input type="checkbox" value="${c.id}" ${v.centers.includes(c.id) ? 'checked' : ''}> ${esc(c.name)}</label>`).join('')}</div>
+          ${S.centers.map((c) => `<label><input type="checkbox" value="${c.id}" ${v.centers.includes(c.id) ? 'checked' : ''}> ${esc(c.name)}${c.id === 'club' ? ' <span class="muted small">(como atleta)</span>' : ''}</label>`).join('')}
+          <p class="muted small" style="margin:4px 0 0">Un entrenador que también compite: rol Entrenador y marca sus centros + el Club. Entra con la misma cuenta.</p></div>
         <button class="btn primary block">${isNew ? 'Crear y ver código' : 'Guardar cambios'}</button>
       </form>
       ${!isNew && !hasAcc && codes[p.id] ? shareCodeHtml(p, codes[p.id]) : ''}
@@ -1022,7 +1026,7 @@
   const num = (v) => { const x = parseFloat(String(v == null ? '' : v).replace(',', '.')); return isFinite(x) && x > 0 ? Math.round(x * 10) / 10 : null; };
   const total = (st) => (st && st.snatch_rm && st.cj_rm ? +st.snatch_rm + +st.cj_rm : null);
   const FIELD = { bodyweight: 'Peso corporal', snatch_rm: 'RM arrancada', cj_rm: 'RM dos tiempos' };
-  const athletes = () => S.profiles.filter((p) => p.role === 'athlete' && p.active).sort((a, b) => a.name.localeCompare(b.name));
+  const athletes = () => S.profiles.filter((p) => isClubAthlete(p) && p.active).sort((a, b) => a.name.localeCompare(b.name));
   const fmtDateY = (s) => fmtLong(s) + ' ' + s.slice(0, 4);
 
   async function loadWla() {
@@ -1386,6 +1390,7 @@
       <div class="colors" id="colors">${COLORS.map((c) => `<button data-col="${c}" class="${c.toLowerCase() === (S.me.color || '').toLowerCase() ? 'on' : ''}" style="background:${c}"></button>`).join('')}</div>
       <div class="section-title">Cuenta</div>
       <div class="list"><button class="btn block" id="pin">🔑 Cambiar contraseña / PIN</button>
+      ${myCenters().length > 1 ? '<button class="btn block" id="center">⇄ Cambiar de centro</button>' : ''}
       <button class="btn danger block" id="out">Cerrar sesión</button>
       ${API.demo ? '<button class="btn ghost block sm" id="resetdemo">Borrar datos de la demo</button>' : ''}</div>`);
     main.querySelector('#edit').onclick = () => fichaSheet(S.me, st, false, viewProfile);
@@ -1397,6 +1402,7 @@
     });
     main.querySelector('#pin').onclick = changePinSheet;
     main.querySelector('#out').onclick = logout;
+    if (main.querySelector('#center')) main.querySelector('#center').onclick = () => { sessionStorage.removeItem('wa_center_chosen'); location.hash = ''; renderCenterPicker(); };
     if (main.querySelector('#resetdemo')) main.querySelector('#resetdemo').onclick = () => { API.resetDemo(); location.hash = ''; location.reload(); };
   }
 
