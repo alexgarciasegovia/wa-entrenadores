@@ -97,6 +97,41 @@
           updated_at: new Date().toISOString(), updated_by: w.updated_by };
         ok(await sb.from('workouts').upsert(row, { onConflict: 'center_id,date,class_type_id' }));
       },
+      // ----- fase 2
+      async deleteAssignment(center, date, start) {
+        ok(await sb.from('assignments').delete().eq('center_id', center).eq('date', date).eq('start_time', start));
+      },
+      async deleteAssignmentsOfDay(center, date) { ok(await sb.from('assignments').delete().eq('center_id', center).eq('date', date)); },
+      async specialDays({ center, from, to }) {
+        let q = sb.from('special_days').select('*').gte('date', from).lte('date', to);
+        if (center) q = q.eq('center_id', center);
+        return ok(await q);
+      },
+      async setSpecialDay(d) { ok(await sb.from('special_days').upsert(d, { onConflict: 'center_id,date' })); },
+      async clearSpecialDay(center, date) { ok(await sb.from('special_days').delete().eq('center_id', center).eq('date', date)); },
+      async comments(workoutId) {
+        return ok(await sb.from('workout_comments').select('*').eq('workout_id', workoutId).order('created_at'));
+      },
+      async addComment(workoutId, authorId, body) { ok(await sb.from('workout_comments').insert({ workout_id: workoutId, author_id: authorId, body })); },
+      async updateComment(id, body) { ok(await sb.from('workout_comments').update({ body, updated_at: new Date().toISOString() }).eq('id', id)); },
+      async deleteComment(id) { ok(await sb.from('workout_comments').delete().eq('id', id)); },
+      async incidents(center) {
+        return ok(await sb.from('incidents').select('*').eq('center_id', center).order('created_at', { ascending: false }));
+      },
+      async createIncident(inc, photo) {
+        let photo_path = null;
+        if (photo) {
+          photo_path = `${inc.center_id}/${Date.now()}-${Math.random().toString(36).slice(2, 8)}.jpg`;
+          const up = await sb.storage.from('incidencias').upload(photo_path, photo, { contentType: 'image/jpeg' });
+          if (up.error) throw new Error('No se pudo subir la foto: ' + up.error.message);
+        }
+        ok(await sb.from('incidents').insert(Object.assign({}, inc, { photo_path })));
+      },
+      async updateIncident(id, patch) { ok(await sb.from('incidents').update(patch).eq('id', id)); },
+      async photoUrl(path) {
+        const r = await sb.storage.from('incidencias').createSignedUrl(path, 3600);
+        return r.error ? null : r.data.signedUrl;
+      },
     };
   }
 
@@ -234,6 +269,27 @@
         if (ex) Object.assign(ex, row); else db.workouts.push(Object.assign({ id: uid() }, row));
         save();
       },
+      // ----- fase 2
+      async deleteAssignment(c, d, st) { needAdmin(); db.assignments = db.assignments.filter((a) => !(a.center_id === c && a.date === d && a.start_time === st)); save(); },
+      async deleteAssignmentsOfDay(c, d) { needAdmin(); db.assignments = db.assignments.filter((a) => !(a.center_id === c && a.date === d)); save(); },
+      specialDays: ({ center, from, to }) => wait((db.special_days || []).filter((x) => (!center || x.center_id === center) && hasCenter(x.center_id) && x.date >= from && x.date <= to)),
+      async setSpecialDay(d) {
+        needAdmin(); db.special_days = (db.special_days || []).filter((x) => !(x.center_id === d.center_id && x.date === d.date));
+        db.special_days.push(Object.assign({ created_at: new Date().toISOString() }, d)); save();
+      },
+      async clearSpecialDay(c, d) { needAdmin(); db.special_days = (db.special_days || []).filter((x) => !(x.center_id === c && x.date === d)); save(); },
+      comments: (wid) => wait((db.comments || []).filter((c) => c.workout_id === wid).sort((a, b) => a.created_at.localeCompare(b.created_at))),
+      async addComment(wid, author, body) { (db.comments = db.comments || []).push({ id: uid(), workout_id: wid, author_id: author, body, created_at: new Date().toISOString() }); save(); },
+      async updateComment(id, body) { const c = db.comments.find((x) => x.id === id); if (c.author_id !== session) throw new Error('Solo puedes editar tus comentarios'); Object.assign(c, { body, updated_at: new Date().toISOString() }); save(); },
+      async deleteComment(id) { const c = db.comments.find((x) => x.id === id); if (c.author_id !== session) throw new Error('Solo puedes borrar tus comentarios'); db.comments = db.comments.filter((x) => x.id !== id); save(); },
+      incidents: (c) => wait((db.incidents || []).filter((i) => i.center_id === c && hasCenter(c)).sort((a, b) => b.created_at.localeCompare(a.created_at))),
+      async createIncident(inc, photo) {
+        let photo_path = null;
+        if (photo) photo_path = await new Promise((r) => { const fr = new FileReader(); fr.onload = () => r(fr.result); fr.readAsDataURL(photo); });
+        (db.incidents = db.incidents || []).push(Object.assign({ id: uid(), created_at: new Date().toISOString(), status: 'open' }, inc, { photo_path })); save();
+      },
+      async updateIncident(id, patch) { needAdmin(); Object.assign(db.incidents.find((i) => i.id === id), patch); save(); },
+      photoUrl: async (p) => p,
       resetDemo() { localStorage.removeItem(KEY); setSession(null); },
     };
   }

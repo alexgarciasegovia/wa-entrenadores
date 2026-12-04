@@ -181,3 +181,33 @@ textarea { min-height: 260px; resize: vertical; line-height: 1.5; }
 .hello h1 { font-size: 24px; }
 .hello p { margin: 4px 0 0; color: var(--muted); text-transform: capitalize; }
 a.btn { text-decoration: none; color: inherit; }
+
+/* ---------- fase 2 ---------- */
+.me-btn { flex: none; border-radius: 50%; padding: 2px; border: 2px solid transparent; text-decoration: none; }
+.me-btn.on { border-color: var(--accent-text); }
+.me-btn .avatar { width: 34px; height: 34px; font-size: 13px; }
+.seg.scroll { max-width: 100%; overflow-x: auto; scrollbar-width: none; }
+.seg.scroll button { white-space: nowrap; }
+.closed-banner, .special-banner { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; border-radius: var(--radius); padding: 12px 14px; margin-bottom: 12px; }
+.closed-banner { background: #2a0f12; border: 1px solid #5b1d24; color: #fecaca; }
+.special-banner { background: #2a230a; border: 1px solid #5c4a12; color: #fde68a; }
+.closed-banner span, .special-banner span { flex: 1; min-width: 0; }
+.wgrid .h.tap { cursor: pointer; border-radius: 8px; }
+.wgrid .h.tap:active { background: var(--surface-2); }
+.wgrid .h .hs { display: block; font-size: 9px; margin-top: 2px; padding: 1px 3px; border-radius: 4px; }
+.wgrid .h .hs.closed { background: #5b1d24; color: #fecaca; }
+.wgrid .h .hs.special { background: #5c4a12; color: #fde68a; }
+.cell.closed { background: repeating-linear-gradient(45deg, #1a0c0e, #1a0c0e 4px, #120709 4px, #120709 8px); }
+.comment { display: flex; gap: 10px; align-items: flex-start; background: var(--surface); border: 1px solid var(--line); border-radius: 12px; padding: 10px; }
+.comment .avatar { width: 30px; height: 30px; font-size: 12px; }
+.comment .row { gap: 8px; flex-wrap: wrap; }
+.cbody { white-space: pre-wrap; margin-top: 2px; }
+.linkbtn { border: 0; background: none; padding: 0; color: var(--accent-text); font-size: 12px; font-weight: 600; }
+.linkbtn.danger { color: var(--danger); }
+.chip { border: 1px solid var(--line); background: var(--surface); border-radius: 999px; padding: 6px 12px; font-size: 13px; font-weight: 700; color: var(--muted); }
+.chip.on { background: var(--c, var(--accent)); border-color: var(--c, var(--accent)); color: #fff; }
+.prio { font-size: 11px; font-weight: 800; color: #fff; border-radius: 6px; padding: 2px 8px; }
+.slot.inc.closed { opacity: .6; }
+.clamp { display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+.inc-photo { width: 100%; border-radius: 12px; margin-top: 12px; max-height: 60vh; object-fit: contain; background: #000; }
+.hrow { display: flex; gap: 10px; align-items: center; background: var(--surface); border: 1px solid var(--line); border-radius: 10px; padding: 8px 10px; font-size: 14px; }

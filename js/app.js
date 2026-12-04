@@ -65,7 +65,7 @@
 
   // ---------------------------------------------------------------- estado
   const S = {
-    me: null, centers: [], center: null, profiles: [], types: [], template: [],
+    me: null, centers: [], center: null, profiles: [], types: [], template: [], specials: [],
     date: today(), view: { coaches: 'week', classesMode: 'grid', classesRange: 'day' },
   };
   try { Object.assign(S.view, JSON.parse(localStorage.getItem('wa_view') || '{}')); } catch (e) {}
@@ -186,8 +186,8 @@
     { id: 'hoy', label: 'Mi día', ic: '🏠' },
     { id: 'entrenadores', label: 'Entrenadores', ic: '🗓️' },
     { id: 'clases', label: 'Clases', ic: '🏋️' },
+    { id: 'incidencias', label: 'Incidencias', ic: '⚠️' },
     { id: 'gestion', label: 'Gestión', ic: '⚙️', admin: true },
-    { id: 'perfil', label: 'Perfil', ic: '👤' },
   ];
   window.addEventListener('hashchange', () => { if (S.me && S.center) route(); });
 
@@ -198,6 +198,7 @@
       <header class="topbar">
         <button class="brand grow" id="brand"><img src="${LOGO[S.center]}" alt=""><div style="min-width:0"><b>${esc(c.name)}</b>${multi ? '<div class="swap">Cambiar de centro ⇄</div>' : ''}</div></button>
         ${API.demo ? '<span class="badge warn">DEMO</span>' : ''}
+        <a href="#/perfil" class="me-btn ${tab === 'perfil' ? 'on' : ''}" title="Mi perfil">${avatar(S.me)}</a>
       </header>
       <main class="main" id="main">${inner}</main>
       <nav class="tabbar">${TABS.filter((t) => !t.admin || isAdmin()).map((t) => `<a href="#/${t.id}" class="${t.id === tab ? 'on' : ''}"><span class="ic">${t.ic}</span>${t.label}</a>`).join('')}</nav>`;
@@ -212,6 +213,7 @@
       if (tab === 'entrenadores') return await viewCoaches();
       if (tab === 'clases') return await viewClasses();
       if (tab === 'gestion' && isAdmin()) return await viewAdmin();
+      if (tab === 'incidencias') return await viewIncidents();
       if (tab === 'perfil') return await viewProfile();
       return await viewToday();
     } catch (e) { fail(e); }
@@ -219,14 +221,29 @@
 
   // ---------------------------------------------------------------- DATOS DEL HORARIO
   // Franjas efectivas de un día = horario base + cambios guardados en "assignments"
+  const specialOf = (date, center) => S.specials.find((x) => x.date === date && x.center_id === (center || S.center));
+  const isClosed = (date, center) => { const sp = specialOf(date, center); return !!(sp && sp.kind === 'closed'); };
+  // Carga asignaciones (todas o de un centro) + días especiales (todos los centros) de un rango
+  async function loadRange(from, to, center) {
+    const [assigns, specials] = await Promise.all([API.assignments({ center, from, to }), API.specialDays({ from, to })]);
+    S.specials = specials;
+    return assigns;
+  }
   function daySlots(date, assigns) {
     const wd = weekday(date);
+    const sp = specialOf(date);
+    if (sp && sp.kind === 'closed') return [];
+    if (sp && sp.kind === 'special') {
+      return assigns.filter((a) => a.date === date && a.center_id === S.center && a.class_type_id)
+        .map((a) => ({ date, start_time: a.start_time, end_time: a.end_time, class_type_id: a.class_type_id, coach_id: a.coach_id, extra: true }))
+        .sort((a, b) => a.start_time.localeCompare(b.start_time));
+    }
     const list = S.template.filter((t) => t.weekday === wd).map((t) => {
       const a = assigns.find((x) => x.date === date && x.start_time === t.start_time && x.center_id === S.center);
       return { date, start_time: t.start_time, end_time: a ? a.end_time : t.end_time, class_type_id: (a && a.class_type_id) || t.class_type_id, coach_id: a ? a.coach_id : null };
     });
     assigns.filter((a) => a.date === date && a.center_id === S.center && a.class_type_id && !list.some((s) => s.start_time === a.start_time))
-      .forEach((a) => list.push({ date, start_time: a.start_time, end_time: a.end_time, class_type_id: a.class_type_id, coach_id: a.coach_id }));
+      .forEach((a) => list.push({ date, start_time: a.start_time, end_time: a.end_time, class_type_id: a.class_type_id, coach_id: a.coach_id, extra: true }));
     return list.sort((a, b) => a.start_time.localeCompare(b.start_time));
   }
   function weekDates(mon) {
@@ -248,6 +265,13 @@
     });
     on(root, '[data-day]', 'click', (el) => { S.date = el.dataset.day; rerender(); });
   }
+  function dayBanner(date) {
+    const sp = specialOf(date);
+    const btn = isAdmin() ? `<button class="btn sm ghost" data-dayopt="${date}">⋯ Opciones del día</button>` : '';
+    if (sp && sp.kind === 'closed') return `<div class="closed-banner"><b>🔒 Cerrado</b><span>${esc(sp.reason)}</span>${btn}</div>`;
+    if (sp && sp.kind === 'special') return `<div class="special-banner"><b>★ Horario especial</b>${sp.reason ? `<span>${esc(sp.reason)}</span>` : ''}${btn}</div>`;
+    return btn ? `<div class="row" style="justify-content:flex-end;margin-bottom:10px">${btn}</div>` : '';
+  }
   function dayChips(mon) {
     return `<div class="daychips">${weekDates(mon).map((d) => `<button data-day="${d}" class="${d === S.date ? 'on' : ''} ${d === today() ? 'today' : ''}"><small>${DAYS_S[weekday(d)]}</small>${parse(d).getDate()}</button>`).join('')}</div>`;
   }
@@ -255,14 +279,15 @@
   // ---------------------------------------------------------------- MI DÍA
   async function viewToday() {
     const d = today();
-    const [assigns, works] = await Promise.all([API.assignments({ from: d, to: addDays(d, 13) }), API.workouts(S.center, d, d)]);
+    const [assigns, works] = await Promise.all([loadRange(d, addDays(d, 13)), API.workouts(S.center, d, d)]);
     const slots = daySlots(d, assigns);
     const mineToday = slots.filter((s) => s.coach_id === S.me.id);
-    const upcoming = assigns.filter((a) => a.coach_id === S.me.id && a.date > d).sort((a, b) => (a.date + a.start_time).localeCompare(b.date + b.start_time)).slice(0, 5);
+    const upcoming = assigns.filter((a) => a.coach_id === S.me.id && a.date > d && !isClosed(a.date, a.center_id)).sort((a, b) => (a.date + a.start_time).localeCompare(b.date + b.start_time)).slice(0, 5);
     const types = [...new Set(slots.map((s) => s.class_type_id))].map(typeById).filter(Boolean).sort((a, b) => a.sort - b.sort);
     const now = new Date(); const greet = now.getHours() < 14 ? 'Buenos días' : now.getHours() < 21 ? 'Buenas tardes' : 'Buenas noches';
     const main = shell('hoy', `
       <div class="hello"><h1>${greet}, ${esc(firstName(S.me.name))}</h1><p>${fmtLong(d)}</p></div>
+      ${isClosed(d) ? `<div class="closed-banner" style="margin-top:14px"><b>🔒 Hoy está cerrado</b><span>${esc(specialOf(d).reason)}</span></div>` : ''}
       <div class="section-title">Tus clases de hoy aquí</div>
       ${mineToday.length ? `<div class="list">${mineToday.map((s) => slotRow(s, true)).join('')}</div>` : '<div class="card muted">Hoy no tienes clases en este centro.</div>'}
       <div class="section-title">Entrenos de hoy</div>
@@ -291,11 +316,11 @@
     const range = S.view.coaches;
     const mon = monday(S.date);
     const dates = weekDates(mon);
-    const assigns = await API.assignments({ center: S.center, from: mon, to: dates[dates.length - 1] });
+    const assigns = await loadRange(mon, dates[dates.length - 1], S.center);
     let body;
     if (range === 'day') {
       const slots = daySlots(S.date, assigns);
-      body = dayChips(mon) + (slots.length ? `<div class="list">${slots.map((s) => slotRow(s, true)).join('')}</div>` : '<div class="empty-state">Sin clases este día.</div>');
+      body = dayChips(mon) + dayBanner(S.date) + (slots.length ? `<div class="list">${slots.map((s) => slotRow(s, true)).join('')}</div>` : '<div class="empty-state">Sin clases este día.</div>');
     } else {
       body = weekGrid(dates, assigns, (s) => {
         const c = profById(s.coach_id); const t = typeById(s.class_type_id);
@@ -309,12 +334,13 @@
         ${isAdmin() && range === 'week' ? '<button class="btn sm ghost" id="copy">⧉ Copiar semana anterior</button>' : ''}</div>
       <div class="toolbar">${weekNav(range)}</div>
       ${body}
-      ${isAdmin() ? '<p class="muted small" style="margin-top:12px">Toca una franja para asignar o cambiar el entrenador.</p>' : ''}`);
+      ${isAdmin() ? `<p class="muted small" style="margin-top:12px">Toca una franja para asignar o cambiar el entrenador.${range === 'week' ? ' Toca el nombre de un día para cerrarlo, ponerle horario especial o añadir una clase suelta.' : ''}</p>` : ''}`);
     on(main, '#rng button', 'click', (el) => { S.view.coaches = el.dataset.r; saveView(); viewCoaches(); });
     bindWeekNav(main, range, viewCoaches);
     if (isAdmin()) {
       on(main, '[data-slot]', 'click', (el) => { const [d, st] = el.dataset.slot.split('|'); assignSheet(daySlots(d, assigns).find((s) => s.start_time === st)); });
       const cp = main.querySelector('#copy'); if (cp) cp.onclick = () => copyWeek(mon);
+      on(main, '[data-dayopt]', 'click', (el) => daySheet(el.dataset.dayopt, assigns));
     }
   }
 
@@ -322,10 +348,10 @@
     const perDay = dates.map((d) => daySlots(d, assigns));
     const times = [...new Set(perDay.flat().map((s) => s.start_time))].sort();
     let html = `<div class="wgrid-wrap"><div class="wgrid" style="grid-template-columns:38px repeat(${dates.length}, minmax(48px,1fr))"><div></div>`;
-    html += dates.map((d) => `<div class="h ${d === today() ? 'today' : ''}">${DAYS_S[weekday(d)]}<br>${parse(d).getDate()}</div>`).join('');
+    html += dates.map((d) => { const sp = specialOf(d); return `<div class="h ${d === today() ? 'today' : ''} ${isAdmin() ? 'tap' : ''}" ${isAdmin() ? `data-dayopt="${d}"` : ''}>${DAYS_S[weekday(d)]}<br>${parse(d).getDate()}${sp ? `<span class="hs ${sp.kind}">${sp.kind === 'closed' ? 'Cerrado' : 'Especial'}</span>` : ''}</div>`; }).join('');
     times.forEach((tm) => {
       html += `<div class="t">${tm}</div>`;
-      perDay.forEach((slots) => { const s = slots.find((x) => x.start_time === tm); html += s ? cellFn(s) : '<div class="cell empty"></div>'; });
+      perDay.forEach((slots, i) => { const s = slots.find((x) => x.start_time === tm); html += s ? cellFn(s) : `<div class="cell empty ${isClosed(dates[i]) ? 'closed' : ''}"></div>`; });
     });
     return html + '</div></div>';
   }
@@ -336,8 +362,8 @@
     const mEnd = iso(new Date(parse(slot.date).getFullYear(), parse(slot.date).getMonth() + 1, 0));
     const from = mon < m0 ? mon : m0, to = addDays(mon, 6) > mEnd ? addDays(mon, 6) : mEnd;
     let all;
-    try { all = await API.assignments({ from, to }); } catch (e) { return fail(e); }
-    const sum = (id, f) => all.filter((a) => a.coach_id === id && f(a)).reduce((n, a) => n + mins(a.end_time) - mins(a.start_time), 0);
+    try { all = await loadRange(from, to); } catch (e) { return fail(e); }
+    const sum = (id, f) => all.filter((a) => a.coach_id === id && !isClosed(a.date, a.center_id) && f(a)).reduce((n, a) => n + mins(a.end_time) - mins(a.start_time), 0);
     const coaches = S.profiles.filter((p) => p.active && (p.role === 'admin' || p.centers.includes(S.center)));
     const t0 = typeById(slot.class_type_id);
     const draw = (s) => {
@@ -349,7 +375,11 @@
           ${coaches.map((p) => `<button class="coach-opt ${p.id === slot.coach_id ? 'on' : ''}" data-c="${p.id}">${avatar(p)}<div class="grow"><b>${esc(p.name)}</b>${p.id === slot.coach_id ? '<div class="small" style="color:var(--accent-text)">Asignado</div>' : ''}</div>
             <div class="hours"><span><b>${hfmt(sum(p.id, (a) => a.date === slot.date))}</b>día</span><span><b>${hfmt(sum(p.id, (a) => a.date >= mon && a.date <= addDays(mon, 6)))}</b>sem</span><span><b>${hfmt(sum(p.id, (a) => a.date >= m0 && a.date <= mEnd))}</b>mes</span></div></button>`).join('')}
           <button class="coach-opt ${!slot.coach_id ? 'on' : ''}" data-c=""><div class="avatar" style="background:#333">—</div><div class="grow"><b>Sin asignar</b></div></button>
-        </div>`;
+        </div>
+        ${slot.extra ? '<button class="btn danger block" style="margin-top:14px" id="rmslot">Quitar esta clase</button>' : ''}`;
+      if (s.querySelector('#rmslot')) s.querySelector('#rmslot').onclick = async () => {
+        try { await API.deleteAssignment(S.center, slot.date, slot.start_time); toast('Clase quitada'); closeSheet(); route(); } catch (e) { fail(e); }
+      };
       on(s, '[data-c]', 'click', (el) => save(el.dataset.c || null, s.querySelector('#type').value));
       s.querySelector('#type').onchange = (e) => s.querySelector('#typeapply').classList.toggle('hidden', e.target.value === slot.class_type_id);
       s.querySelector('#onlyone').onclick = () => save(slot.coach_id, s.querySelector('#type').value);
@@ -387,7 +417,7 @@
     const mode = S.view.classesMode, range = S.view.classesRange;
     const mon = monday(S.date); const dates = weekDates(mon);
     const [assigns, works] = await Promise.all([
-      API.assignments({ center: S.center, from: mon, to: dates[dates.length - 1] }),
+      loadRange(mon, dates[dates.length - 1], S.center),
       API.workouts(S.center, mon, dates[dates.length - 1]),
     ]);
     const wk = (d, tid) => works.find((w) => w.date === d && w.class_type_id === tid);
@@ -395,7 +425,7 @@
     let body;
     if (mode === 'grid' && range === 'day') {
       const slots = daySlots(S.date, assigns);
-      body = dayChips(mon) + (slots.length ? `<div class="list">${slots.map((s) => {
+      body = dayChips(mon) + dayBanner(S.date) + (slots.length ? `<div class="list">${slots.map((s) => {
         const t = typeById(s.class_type_id); const w = t && wk(s.date, t.id);
         return `<button class="slot" data-workout="${s.class_type_id}" data-date="${s.date}"><span class="typebar" style="background:${t ? esc(t.color) : '#444'}"></span>
           <div class="time">${s.start_time}<small>${s.end_time}</small></div><div class="grow"><b>${t ? esc(t.name) : ''}</b>
@@ -405,9 +435,11 @@
       body = weekGrid(dates, assigns, (s) => { const t = typeById(s.class_type_id); return `<button class="cell" style="background:${t ? esc(t.color) : '#333'}" data-workout="${s.class_type_id}" data-date="${s.date}"><span class="n">${t ? esc(t.name) : ''}</span></button>`; });
     } else if (range === 'day') {
       const ts = typesOf(S.date);
-      body = dayChips(mon) + (ts.length ? `<div class="pills">${ts.map((t) => typePill(t, wk(S.date, t.id), S.date)).join('')}</div>` : '<div class="empty-state">Sin clases este día.</div>');
+      body = dayChips(mon) + dayBanner(S.date) + (ts.length ? `<div class="pills">${ts.map((t) => typePill(t, wk(S.date, t.id), S.date)).join('')}</div>` : '<div class="empty-state">Sin clases este día.</div>');
     } else {
-      body = dates.map((d) => { const ts = typesOf(d); return ts.length ? `<div class="dayblock"><h3 class="${d === today() ? 'today' : ''}">${fmtLong(d)}</h3><div class="pills">${ts.map((t) => typePill(t, wk(d, t.id), d)).join('')}</div></div>` : ''; }).join('');
+      body = dates.map((d) => { const ts = typesOf(d); const sp = specialOf(d);
+        if (sp && sp.kind === 'closed') return `<div class="dayblock"><h3>${fmtLong(d)}</h3><div class="closed-banner"><b>🔒 Cerrado</b><span>${esc(sp.reason)}</span></div></div>`;
+        return ts.length ? `<div class="dayblock"><h3 class="${d === today() ? 'today' : ''}">${fmtLong(d)}</h3><div class="pills">${ts.map((t) => typePill(t, wk(d, t.id), d)).join('')}</div></div>` : ''; }).join('');
     }
     const main = shell('clases', `
       <div class="toolbar"><div class="seg" id="mode"><button data-m="grid" class="${mode === 'grid' ? 'on' : ''}">Horario</button><button data-m="pills" class="${mode === 'pills' ? 'on' : ''}">Clases</button></div>
@@ -417,12 +449,14 @@
     on(main, '#rng button', 'click', (el) => { S.view.classesRange = el.dataset.r; saveView(); viewClasses(); });
     bindWeekNav(main, range, viewClasses);
     on(main, '[data-workout]', 'click', (el) => openWorkout(el.dataset.date, el.dataset.workout));
+    on(main, '[data-dayopt]', 'click', (el) => daySheet(el.dataset.dayopt, assigns));
   }
 
   async function openWorkout(date, typeId) {
     const t = typeById(typeId); if (!t) return;
     let w;
-    try { w = (await API.workouts(S.center, date, date)).find((x) => x.class_type_id === typeId); } catch (e) { return fail(e); }
+    const reload = async () => { w = (await API.workouts(S.center, date, date)).find((x) => x.class_type_id === typeId); };
+    try { await reload(); } catch (e) { return fail(e); }
     const draw = (s, editing) => {
       const published = w && w.published;
       s.innerHTML = `
@@ -434,7 +468,8 @@
           : published || (isAdmin() && w && w.content)
             ? `${!published ? '<p class="badge warn" style="display:inline-block;margin:0 0 8px">Borrador · solo lo ven los admins</p>' : ''}<div class="workout-text">${esc(w.content)}</div>
                ${published ? '<button class="btn white block" style="margin-top:12px" id="copy">⧉ Copiar entreno</button>' : ''}
-               ${isAdmin() && published ? '<button class="btn ghost block sm" style="margin-top:8px" id="unpub">Despublicar</button>' : ''}`
+               ${isAdmin() && published ? '<button class="btn ghost block sm" style="margin-top:8px" id="unpub">Despublicar</button>' : ''}
+               ${published && w.id ? '<div class="section-title">Comentarios</div><div id="comments"><p class="muted small">Cargando…</p></div>' : ''}`
             : `<div class="empty-state">${isAdmin() ? 'Todavía no hay entreno. Pulsa ✏️ para escribirlo.' : 'El entreno aún no está publicado.'}</div>`}`;
       const $ = (id) => s.querySelector('#' + id);
       if ($('edit')) $('edit').onclick = () => draw(s, true);
@@ -443,7 +478,7 @@
       const persist = async (pub, content) => {
         try {
           await API.saveWorkout({ center_id: S.center, date, class_type_id: typeId, content, published: pub, updated_by: S.me.id });
-          w = Object.assign(w || {}, { content, published: pub });
+          await reload();
           toast(pub ? 'Entreno publicado' : 'Guardado como borrador'); draw(s, false); refreshBehind();
         } catch (e) { fail(e); }
       };
@@ -451,6 +486,7 @@
       if ($('pub')) $('pub').onclick = () => { if (!$('txt').value.trim()) return toast('El entreno está vacío', true); persist(true, $('txt').value); };
       if ($('unpub')) $('unpub').onclick = () => persist(false, w.content);
       if (editing) setTimeout(() => $('txt') && $('txt').focus(), 50);
+      if ($('comments')) renderComments($('comments'), w.id);
     };
     sheet('', (s) => draw(s, false));
   }
@@ -472,15 +508,24 @@
   // ---------------------------------------------------------------- PERFIL
   async function viewProfile() {
     const d = today();
-    const assigns = await API.assignments({ from: d, to: addDays(d, 30) });
-    const mine = assigns.filter((a) => a.coach_id === S.me.id).sort((a, b) => (a.date + a.start_time).localeCompare(b.date + b.start_time));
+    const assigns = await loadRange(d, addDays(d, 30));
+    const mine = assigns.filter((a) => a.coach_id === S.me.id && !isClosed(a.date, a.center_id)).sort((a, b) => (a.date + a.start_time).localeCompare(b.date + b.start_time));
     const centersTxt = myCenters().map((c) => c.name).join(' · ');
+    const [y, m] = getYM();
+    const [hrows, incs] = await Promise.all([monthRows(y, m), API.incidents(S.center)]);
+    const myRows = hrows.filter((r) => r.coach_id === S.me.id);
+    const myIncs = incs.filter((i) => i.created_by === S.me.id);
     const main = shell('perfil', `
       <div class="card row" style="gap:14px">${avatar(S.me, 'lg')}<div class="grow"><h2>${esc(S.me.name)}</h2>
         <div class="muted small">${S.me.role === 'admin' ? 'Administrador' : 'Entrenador'} · ${esc(centersTxt)}</div>
         ${S.me.email ? `<div class="muted small">${esc(S.me.email)}</div>` : ''}</div></div>
       <div class="section-title">Mis próximos turnos</div>
       ${mine.length ? `<div class="list">${mine.slice(0, 12).map((a) => { const t = S.types.find((x) => x.id === a.class_type_id); return `<div class="card"><b>${fmtLong(a.date)}</b> · ${a.start_time}–${a.end_time}<div class="muted small">${esc(S.centers.find((c) => c.id === a.center_id).name)}${t ? ' · ' + esc(t.name) : ''}</div></div>`; }).join('')}</div>` : '<div class="card muted">No tienes turnos en los próximos 30 días.</div>'}
+      <div class="section-title">Mis horas</div>
+      ${monthPicker(y, m)}
+      <button class="card row" id="myhours" style="width:100%;text-align:left"><div class="grow"><b>${MONTHS_L[m]} ${y}</b><div class="muted small">${myRows.length} clases · ver detalle y PDF</div></div><b style="font-size:22px">${hfmt(myRows.reduce((n, r) => n + r.minutes, 0))}</b><span class="muted">›</span></button>
+      <div class="section-title">Mis incidencias (este centro)</div>
+      ${myIncs.length ? `<div class="list">${myIncs.slice(0, 10).map((i) => `<button class="slot" data-myinc="${i.id}"><span class="typebar" style="background:${PRIO[i.priority][1]}"></span><div class="grow"><b>${esc(i.title)}</b><div class="muted small">${i.status === 'open' ? 'Abierta' : 'Cerrada'} · ${fmtWhen(i.created_at)}</div></div><span class="muted">›</span></button>`).join('')}</div>` : '<div class="card muted">No has creado incidencias en este centro.</div>'}
       <div class="section-title">Mi color</div>
       <div class="colors" id="colors">${COLORS.map((c) => `<button data-col="${c}" class="${c.toLowerCase() === (S.me.color || '').toLowerCase() ? 'on' : ''}" style="background:${c}"></button>`).join('')}</div>
       <div class="section-title">Cuenta</div>
@@ -488,7 +533,10 @@
       ${myCenters().length > 1 ? '<button class="btn block" id="center">⇄ Cambiar de centro</button>' : ''}
       <button class="btn danger block" id="out">Cerrar sesión</button>
       ${API.demo ? '<button class="btn ghost block sm" id="resetdemo">Borrar datos de la demo</button>' : ''}</div>
-      <p class="muted small" style="margin-top:20px;text-align:center">Más adelante aquí: tus horas y PDF, incidencias, peticiones y comentarios.</p>`);
+      `);
+    bindMonthPicker(main, viewProfile);
+    main.querySelector('#myhours').onclick = () => hoursSheet(S.me, y, m, myRows);
+    on(main, '[data-myinc]', 'click', (el) => incidentSheet(myIncs.find((i) => i.id === el.dataset.myinc)));
     on(main, '[data-col]', 'click', async (el) => {
       try { await API.updateMyProfile({ color: el.dataset.col, photo_url: S.me.photo_url }); S.me.color = el.dataset.col; const p = profById(S.me.id); if (p) p.color = el.dataset.col; toast('Color guardado'); viewProfile(); } catch (e) { fail(e); }
     });
@@ -513,8 +561,9 @@
 
   // ---------------------------------------------------------------- GESTIÓN (admins)
   async function viewAdmin() {
-    const sub = location.hash.split('/')[2] || 'equipo';
-    const tabs = `<div class="toolbar"><div class="seg">${[['equipo', 'Equipo'], ['tipos', 'Tipos de clase'], ['horario', 'Horario base']].map(([k, l]) => `<button data-sub="${k}" class="${k === sub ? 'on' : ''}">${l}</button>`).join('')}</div></div>`;
+    const sub = location.hash.split('/')[2] || 'horas';
+    const tabs = `<div class="toolbar"><div class="seg scroll">${[['horas', 'Horas'], ['equipo', 'Equipo'], ['tipos', 'Tipos'], ['horario', 'Horario base']].map(([k, l]) => `<button data-sub="${k}" class="${k === sub ? 'on' : ''}">${l}</button>`).join('')}</div></div>`;
+    if (sub === 'horas') return adminHours(tabs);
     if (sub === 'tipos') return adminTypes(tabs);
     if (sub === 'horario') return adminTemplate(tabs);
     return adminTeam(tabs);
@@ -648,6 +697,285 @@
       if (en <= st) return toast('La hora de fin debe ser posterior', true);
       try { await API.addTemplateSlot({ center_id: S.center, weekday: wd, start_time: st, end_time: en, class_type_id: main.querySelector('#ty').value }); toast('Añadida'); adminTemplate(tabs); } catch (err) { fail(err); }
     };
+  }
+
+  // ---------------------------------------------------------------- DÍAS ESPECIALES (admins)
+  function daySheet(date, assigns) {
+    const sp = specialOf(date);
+    const typeOpts = S.types.filter((t) => t.active).map((t) => `<option value="${t.id}">${esc(t.name)}</option>`).join('');
+    const addForm = (label) => `<form id="addcls" class="card" style="margin-top:12px"><b>${label}</b>
+        <div class="row" style="margin-top:10px"><label class="field grow"><span>Inicio</span><input type="time" id="st" required></label><label class="field grow"><span>Fin</span><input type="time" id="en" required></label></div>
+        <label class="field"><span>Tipo</span><select id="ty">${typeOpts}</select></label><button class="btn primary block">Añadir</button></form>`;
+    let html = `<h2>${fmtLong(date)}</h2>`;
+    if (sp && sp.kind === 'closed') {
+      html += `<div class="closed-banner" style="margin-top:12px"><b>🔒 Cerrado</b><span>${esc(sp.reason)}</span></div>
+        <p class="muted small">Ese día no hay clases, no pide entreno y no cuenta horas.</p>
+        <button class="btn primary block" id="normal">Volver al horario normal</button>`;
+    } else if (sp && sp.kind === 'special') {
+      const slots = daySlots(date, assigns);
+      html += `<div class="special-banner" style="margin-top:12px"><b>★ Horario especial</b>${sp.reason ? `<span>${esc(sp.reason)}</span>` : ''}</div>
+        <div class="list">${slots.map((x) => { const t = typeById(x.class_type_id); return `<div class="slot"><span class="typebar" style="background:${t ? esc(t.color) : '#444'}"></span><div class="time">${x.start_time}<small>${x.end_time}</small></div><div class="grow"><b>${t ? esc(t.name) : ''}</b></div><button class="icon-btn" data-rm="${x.start_time}">🗑</button></div>`; }).join('') || '<p class="muted">Todavía no hay clases. Añade la primera abajo.</p>'}</div>
+        ${addForm('Añadir clase al horario especial')}
+        <button class="btn ghost block" style="margin-top:12px" id="normal">Volver al horario normal</button>`;
+    } else {
+      html += `<p class="muted">Elige qué hacer con este día:</p>
+        <div class="card" style="margin-top:8px"><b>🔒 Cerrado / Festivo</b><p class="muted small" style="margin:4px 0 8px">Aparece cerrado en todos los horarios. No cuenta horas.</p>
+          <label class="field"><span>Motivo (obligatorio)</span><input type="text" id="reason" placeholder="p. ej. Navidad"></label><button class="btn danger block" id="close">Cerrar este día</button></div>
+        <div class="card" style="margin-top:10px"><b>★ Horario especial</b><p class="muted small" style="margin:4px 0 8px">Sustituye el horario normal de ese día. Después añades las clases que quieras.</p>
+          <label class="field"><span>Nota (opcional)</span><input type="text" id="sreason" placeholder="p. ej. Horario de verano"></label><button class="btn block" id="special">Poner horario especial</button></div>
+        ${addForm('➕ Añadir una clase suelta (además del horario normal)')}`;
+    }
+    sheet(html, (s) => {
+      const $ = (id) => s.querySelector('#' + id);
+      const done = (msg) => { toast(msg); closeSheet(); route(); };
+      if ($('close')) $('close').onclick = async () => {
+        const r = $('reason').value.trim(); if (!r) return toast('Escribe el motivo', true);
+        try { await API.setSpecialDay({ center_id: S.center, date, kind: 'closed', reason: r, created_by: S.me.id }); done('Día cerrado'); } catch (e) { fail(e); }
+      };
+      if ($('special')) $('special').onclick = async () => {
+        if (!(await confirmSheet('Horario especial', 'Se quitarán las asignaciones de ese día y empezarás con el día vacío para añadir las clases.', 'Continuar'))) return;
+        try {
+          await API.deleteAssignmentsOfDay(S.center, date);
+          await API.setSpecialDay({ center_id: S.center, date, kind: 'special', reason: $('sreason') ? $('sreason').value.trim() || null : null, created_by: S.me.id });
+          S.specials.push({ center_id: S.center, date, kind: 'special' });
+          daySheet(date, []); route().then(() => daySheet(date, []));
+        } catch (e) { fail(e); }
+      };
+      if ($('normal')) $('normal').onclick = async () => {
+        const special = sp && sp.kind === 'special';
+        if (special && !(await confirmSheet('Volver al horario normal', 'Se borran las clases del horario especial de ese día.', 'Volver', true))) return;
+        try { if (special) await API.deleteAssignmentsOfDay(S.center, date); await API.clearSpecialDay(S.center, date); done('Horario normal'); } catch (e) { fail(e); }
+      };
+      on(s, '[data-rm]', 'click', async (el) => {
+        try { await API.deleteAssignment(S.center, date, el.dataset.rm); const a = await loadRange(date, date, S.center); route().then(() => daySheet(date, a)); } catch (e) { fail(e); }
+      });
+      if ($('addcls')) $('addcls').onsubmit = async (e) => {
+        e.preventDefault();
+        const st = $('st').value, en = $('en').value;
+        if (en <= st) return toast('La hora de fin debe ser posterior', true);
+        if (daySlots(date, assigns).some((x) => x.start_time === st)) return toast('Ya hay una clase a esa hora', true);
+        try {
+          await API.upsertAssignments([{ center_id: S.center, date, start_time: st, end_time: en, class_type_id: $('ty').value, coach_id: null, updated_by: S.me.id }]);
+          toast('Clase añadida');
+          const a = await loadRange(date, date, S.center);
+          if (sp && sp.kind === 'special') route().then(() => daySheet(date, a)); else { closeSheet(); route(); }
+        } catch (err) { fail(err); }
+      };
+    });
+  }
+
+  // ---------------------------------------------------------------- COMENTARIOS
+  const fmtWhen = (ts) => { const d = new Date(ts); return fmtShort(iso(d)) + ' ' + pad(d.getHours()) + ':' + pad(d.getMinutes()); };
+  async function renderComments(box, workoutId) {
+    let list;
+    try { list = await API.comments(workoutId); } catch (e) { box.innerHTML = `<p class="muted small">${esc(e.message)}</p>`; return; }
+    box.innerHTML = `<div class="list">${list.map((c) => { const a = profById(c.author_id); const mine = c.author_id === S.me.id; return `
+        <div class="comment" data-cid="${c.id}">${avatar(a)}<div class="grow"><div class="row"><b>${esc(a ? a.name : '¿?')}</b><span class="muted small">${fmtWhen(c.created_at)}${c.updated_at ? ' · editado' : ''}</span></div>
+          <div class="cbody">${esc(c.body)}</div>
+          ${mine ? `<div class="row" style="margin-top:4px"><button class="linkbtn" data-ced="${c.id}">Editar</button><button class="linkbtn danger" data-cdel="${c.id}">Borrar</button></div>` : ''}</div></div>`; }).join('') || '<p class="muted small">Aún no hay comentarios.</p>'}</div>
+      <form id="cform" class="row" style="margin-top:10px;align-items:flex-end"><textarea id="ctext" class="grow" rows="2" placeholder="Escribe un comentario (cambios, apuntes…)" style="min-height:46px"></textarea><button class="btn primary">Enviar</button></form>`;
+    box.querySelector('#cform').onsubmit = async (e) => {
+      e.preventDefault(); const t = box.querySelector('#ctext').value.trim(); if (!t) return;
+      try { await API.addComment(workoutId, S.me.id, t); renderComments(box, workoutId); } catch (err) { fail(err); }
+    };
+    on(box, '[data-cdel]', 'click', async (el) => { try { await API.deleteComment(el.dataset.cdel); renderComments(box, workoutId); } catch (e) { fail(e); } });
+    on(box, '[data-ced]', 'click', (el) => {
+      const c = list.find((x) => x.id === el.dataset.ced); const wrap = box.querySelector(`[data-cid="${c.id}"] .cbody`);
+      wrap.innerHTML = `<textarea style="min-height:60px">${esc(c.body)}</textarea><div class="row" style="margin-top:6px"><button class="btn sm" data-x>Cancelar</button><button class="btn sm primary" data-ok>Guardar</button></div>`;
+      wrap.querySelector('[data-x]').onclick = () => renderComments(box, workoutId);
+      wrap.querySelector('[data-ok]').onclick = async () => { const t = wrap.querySelector('textarea').value.trim(); if (!t) return; try { await API.updateComment(c.id, t); renderComments(box, workoutId); } catch (e) { fail(e); } };
+    });
+  }
+
+  // ---------------------------------------------------------------- INCIDENCIAS
+  const PRIO = { muy_alta: ['Muy alta', '#EF4444'], alta: ['Alta', '#F97316'], media: ['Media', '#EAB308'], baja: ['Baja', '#64748B'] };
+  const prioTag = (p) => `<span class="prio" style="background:${PRIO[p][1]}">${PRIO[p][0]}</span>`;
+  async function viewIncidents() {
+    const f = S.view.incStatus || 'open', pf = S.view.incPrio || 'all';
+    const all = await API.incidents(S.center);
+    const list = all.filter((i) => (f === 'all' || i.status === f) && (pf === 'all' || i.priority === pf))
+      .sort((a, b) => (a.status === b.status ? 0 : a.status === 'open' ? -1 : 1) || Object.keys(PRIO).indexOf(a.priority) - Object.keys(PRIO).indexOf(b.priority) || b.created_at.localeCompare(a.created_at));
+    const nOpen = all.filter((i) => i.status === 'open').length;
+    const main = shell('incidencias', `
+      <button class="btn primary block" id="new">＋ Nueva incidencia</button>
+      <div class="toolbar" style="margin-top:12px"><div class="seg" id="st">${[['open', `Abiertas (${nOpen})`], ['closed', 'Cerradas'], ['all', 'Todas']].map(([k, l]) => `<button data-s="${k}" class="${k === f ? 'on' : ''}">${l}</button>`).join('')}</div></div>
+      <div class="pills" style="margin-bottom:12px">${[['all', 'Todas', '#333']].concat(Object.entries(PRIO).map(([k, v]) => [k, v[0], v[1]])).map(([k, l, c]) => `<button class="chip ${k === pf ? 'on' : ''}" data-p="${k}" ${k !== 'all' ? `style="--c:${c}"` : ''}>${l}</button>`).join('')}</div>
+      <div class="list">${list.map((i) => { const a = profById(i.created_by); return `
+        <button class="slot inc ${i.status}" data-i="${i.id}"><span class="typebar" style="background:${PRIO[i.priority][1]}"></span>
+          <div class="grow"><div class="row" style="flex-wrap:wrap">${prioTag(i.priority)}${i.status === 'closed' ? '<span class="badge">Cerrada</span>' : ''}${i.photo_path ? '<span class="muted small">📷</span>' : ''}</div>
+          <b style="display:block;margin-top:4px">${esc(i.title)}</b>${i.description ? `<div class="muted small clamp">${esc(i.description)}</div>` : ''}
+          <div class="muted small">${esc(a ? a.name : '')} · ${fmtWhen(i.created_at)}</div></div><span class="muted">›</span></button>`; }).join('') || '<div class="empty-state">No hay incidencias con este filtro. 🎉</div>'}</div>`);
+    main.querySelector('#new').onclick = newIncidentSheet;
+    on(main, '[data-s]', 'click', (el) => { S.view.incStatus = el.dataset.s; saveView(); viewIncidents(); });
+    on(main, '[data-p]', 'click', (el) => { S.view.incPrio = el.dataset.p; saveView(); viewIncidents(); });
+    on(main, '[data-i]', 'click', (el) => incidentSheet(all.find((i) => i.id === el.dataset.i)));
+  }
+
+  async function compressImage(file) {
+    const url = URL.createObjectURL(file);
+    try {
+      const img = await new Promise((res, rej) => { const i = new Image(); i.onload = () => res(i); i.onerror = rej; i.src = url; });
+      const k = Math.min(1, 1400 / Math.max(img.width, img.height));
+      const c = document.createElement('canvas'); c.width = Math.round(img.width * k); c.height = Math.round(img.height * k);
+      c.getContext('2d').drawImage(img, 0, 0, c.width, c.height);
+      return await new Promise((res) => c.toBlob(res, 'image/jpeg', 0.8));
+    } finally { URL.revokeObjectURL(url); }
+  }
+
+  function newIncidentSheet() {
+    let prio = 'media', photo = null;
+    sheet(`<h2>Nueva incidencia</h2><form id="f" style="margin-top:12px">
+      <label class="field"><span>Título</span><input type="text" id="title" required placeholder="p. ej. Remo nº 3 no funciona"></label>
+      <label class="field"><span>Descripción</span><textarea id="desc" style="min-height:90px" placeholder="Explica qué pasa"></textarea></label>
+      <div class="field"><span class="muted small">Prioridad</span><div class="pills" id="prio" style="margin-top:6px">${Object.entries(PRIO).map(([k, v]) => `<button type="button" class="chip ${k === prio ? 'on' : ''}" data-p="${k}" style="--c:${v[1]}">${v[0]}</button>`).join('')}</div></div>
+      <div class="field"><span class="muted small">Foto (opcional)</span>
+        <label class="btn block ghost" style="margin-top:6px">📷 Hacer foto o elegir de la galería<input type="file" id="photo" accept="image/*" hidden></label>
+        <img id="prev" class="inc-photo hidden" alt=""></div>
+      <button class="btn primary block" id="go">Crear incidencia</button></form>`, (s) => {
+      on(s, '#prio [data-p]', 'click', (el) => { prio = el.dataset.p; s.querySelectorAll('#prio .chip').forEach((b) => b.classList.toggle('on', b === el)); });
+      s.querySelector('#photo').onchange = async (e) => {
+        const file = e.target.files[0]; if (!file) return;
+        try { photo = await compressImage(file); const pv = s.querySelector('#prev'); pv.src = URL.createObjectURL(photo); pv.classList.remove('hidden'); } catch (err) { toast('No se pudo leer la foto', true); }
+      };
+      s.querySelector('#f').onsubmit = async (e) => {
+        e.preventDefault(); const b = s.querySelector('#go'); b.disabled = true; b.textContent = 'Guardando…';
+        try {
+          await API.createIncident({ center_id: S.center, title: s.querySelector('#title').value.trim(), description: s.querySelector('#desc').value.trim() || null, priority: prio, created_by: S.me.id }, photo);
+          toast('Incidencia creada'); closeSheet(); if (location.hash.startsWith('#/incidencias')) route(); else location.hash = '#/incidencias';
+        } catch (err) { fail(err); b.disabled = false; b.textContent = 'Crear incidencia'; }
+      };
+    });
+  }
+
+  function incidentSheet(i) {
+    const a = profById(i.created_by), cb = profById(i.closed_by);
+    sheet(`<div class="row" style="flex-wrap:wrap">${prioTag(i.priority)}<span class="badge ${i.status === 'open' ? 'warn' : ''}">${i.status === 'open' ? 'Abierta' : 'Cerrada'}</span></div>
+      <h2 style="margin-top:8px">${esc(i.title)}</h2><p class="muted small">${esc(a ? a.name : '')} · ${fmtWhen(i.created_at)}</p>
+      ${i.description ? `<div class="workout-text" style="min-height:0">${esc(i.description)}</div>` : ''}
+      ${i.photo_path ? '<img id="ph" class="inc-photo" alt="Foto de la incidencia">' : ''}
+      ${i.status === 'closed' ? `<div class="section-title">Resolución</div><div class="card"><div>${esc(i.resolution || '')}</div><div class="muted small" style="margin-top:6px">${esc(cb ? cb.name : '')} · ${i.closed_at ? fmtWhen(i.closed_at) : ''}</div></div>` : ''}
+      ${isAdmin() && i.status === 'open' ? `<div class="section-title">Cerrar incidencia</div><label class="field"><textarea id="res" style="min-height:80px" placeholder="¿Cómo se ha resuelto? (obligatorio)"></textarea></label><button class="btn primary block" id="close">Cerrar incidencia</button>` : ''}
+      ${isAdmin() && i.status === 'closed' ? '<button class="btn ghost block" style="margin-top:12px" id="reopen">Reabrir</button>' : ''}`, async (s) => {
+      if (i.photo_path) { const u = await API.photoUrl(i.photo_path); if (u) s.querySelector('#ph').src = u; }
+      const c = s.querySelector('#close');
+      if (c) c.onclick = async () => {
+        const r = s.querySelector('#res').value.trim(); if (!r) return toast('Escribe la resolución', true);
+        try { await API.updateIncident(i.id, { status: 'closed', resolution: r, closed_by: S.me.id, closed_at: new Date().toISOString() }); toast('Incidencia cerrada'); closeSheet(); route(); } catch (e) { fail(e); }
+      };
+      const ro = s.querySelector('#reopen');
+      if (ro) ro.onclick = async () => { try { await API.updateIncident(i.id, { status: 'open', resolution: null, closed_by: null, closed_at: null }); toast('Reabierta'); closeSheet(); route(); } catch (e) { fail(e); } };
+    });
+  }
+
+  // ---------------------------------------------------------------- REGISTRO DE HORAS + PDF
+  const MONTHS_L = ['Enero', 'Febrero', 'Marzo', 'Abril', 'Mayo', 'Junio', 'Julio', 'Agosto', 'Septiembre', 'Octubre', 'Noviembre', 'Diciembre'];
+  const monthRange = (y, m) => [`${y}-${pad(m + 1)}-01`, iso(new Date(y, m + 1, 0))];
+  // Filas de horas (solo franjas con entrenador, sin días cerrados) de un mes, todos los centros visibles
+  async function monthRows(y, m) {
+    const [from, to] = monthRange(y, m);
+    const all = await loadRange(from, to);
+    return all.filter((a) => a.coach_id && !isClosed(a.date, a.center_id))
+      .map((a) => Object.assign({}, a, { minutes: mins(a.end_time) - mins(a.start_time) }))
+      .sort((a, b) => (a.date + a.start_time).localeCompare(b.date + b.start_time));
+  }
+  function monthPicker(y, m) {
+    const ys = []; for (let k = today().slice(0, 4) - 2; k <= +today().slice(0, 4) + 1; k++) ys.push(k);
+    return `<div class="row" style="margin-bottom:12px"><select id="hm" class="grow">${MONTHS_L.map((n, i) => `<option value="${i}" ${i === m ? 'selected' : ''}>${n}</option>`).join('')}</select>
+      <select id="hy" style="width:110px">${ys.map((k) => `<option ${k === y ? 'selected' : ''}>${k}</option>`).join('')}</select></div>`;
+  }
+  const getYM = () => { const d = parse(today()); return [S.view.hy || d.getFullYear(), S.view.hm != null ? S.view.hm : d.getMonth()]; };
+  function bindMonthPicker(root, rerender) {
+    root.querySelector('#hm').onchange = (e) => { S.view.hm = +e.target.value; saveView(); rerender(); };
+    root.querySelector('#hy').onchange = (e) => { S.view.hy = +e.target.value; saveView(); rerender(); };
+  }
+  const cShort = (id) => (id === 'wa' ? 'WA' : 'WLA');
+
+  async function adminHours(tabs) {
+    const [y, m] = getYM();
+    const rows = await monthRows(y, m);
+    const by = {};
+    rows.forEach((r) => { const o = (by[r.coach_id] = by[r.coach_id] || { total: 0, n: 0, wa: 0, wla: 0 }); o.total += r.minutes; o.n++; o[r.center_id] += r.minutes; });
+    const people = S.profiles.filter((p) => by[p.id] || p.active).sort((a, b) => ((by[b.id] || {}).total || 0) - ((by[a.id] || {}).total || 0));
+    const grand = rows.reduce((n, r) => n + r.minutes, 0);
+    const main = shell('gestion', `${tabs}${monthPicker(y, m)}
+      <div class="card row" style="margin-bottom:12px"><div class="grow"><b>Total ${MONTHS_L[m]} ${y}</b><div class="muted small">${rows.length} clases asignadas</div></div><b style="font-size:22px">${hfmt(grand)}</b></div>
+      <div class="list">${people.map((p) => { const o = by[p.id] || { total: 0, n: 0, wa: 0, wla: 0 }; return `
+        <button class="slot" data-h="${p.id}">${avatar(p)}<div class="grow"><b>${esc(p.name)}</b><div class="muted small">${o.n} clases${o.wa && o.wla ? ` · WA ${hfmt(o.wa)} · WLA ${hfmt(o.wla)}` : ''}</div></div><b>${hfmt(o.total)}</b><span class="muted">›</span></button>`; }).join('')}</div>`);
+    bindSub(main); bindMonthPicker(main, () => adminHours(tabs));
+    on(main, '[data-h]', 'click', (el) => hoursSheet(profById(el.dataset.h), y, m, rows.filter((r) => r.coach_id === el.dataset.h)));
+  }
+
+  function hoursDetailHtml(rows) {
+    const days = {};
+    rows.forEach((r) => (days[r.date] = days[r.date] || []).push(r));
+    return Object.keys(days).sort().map((d) => `<div class="dayblock"><div class="row"><h3 class="grow">${fmtLong(d)}</h3><span class="muted small">${hfmt(days[d].reduce((n, r) => n + r.minutes, 0))}</span></div>
+      <div class="list">${days[d].map((r) => { const t = S.types.find((x) => x.id === r.class_type_id) || allTypes[r.class_type_id]; return `<div class="hrow"><span>${r.start_time}–${r.end_time}</span><span class="grow">${t ? esc(t.name) : ''}</span><span class="badge">${cShort(r.center_id)}</span></div>`; }).join('')}</div></div>`).join('') || '<div class="empty-state">Sin horas este mes.</div>';
+  }
+  let allTypes = {};
+  async function ensureAllTypes() {
+    if (Object.keys(allTypes).length) return;
+    for (const c of myCenters()) (await API.classTypes(c.id)).forEach((t) => (allTypes[t.id] = t));
+  }
+
+  async function hoursSheet(p, y, m, rows) {
+    await ensureAllTypes();
+    const total = rows.reduce((n, r) => n + r.minutes, 0);
+    sheet(`<div class="row">${avatar(p)}<div class="grow"><h2>${esc(p.name)}</h2><div class="muted small">${MONTHS_L[m]} ${y} · ${rows.length} clases</div></div><b style="font-size:20px">${hfmt(total)}</b></div>
+      <button class="btn white block" style="margin:14px 0" id="pdf">⬇ Descargar PDF</button>${hoursDetailHtml(rows)}`, (s) => {
+      s.querySelector('#pdf').onclick = () => hoursPdf(p, y, m, rows).catch(fail);
+    });
+  }
+
+  function loadScript(src) {
+    return new Promise((res, rej) => { const sc = document.createElement('script'); sc.src = src; sc.onload = res; sc.onerror = () => rej(new Error('No se pudo cargar el generador de PDF (¿sin conexión?)')); document.head.appendChild(sc); });
+  }
+  async function imgData(src) {
+    const img = await new Promise((res, rej) => { const i = new Image(); i.onload = () => res(i); i.onerror = rej; i.src = src; });
+    const c = document.createElement('canvas'); c.width = img.width; c.height = img.height; c.getContext('2d').drawImage(img, 0, 0);
+    return { data: c.toDataURL('image/png'), w: img.width, h: img.height };
+  }
+  async function hoursPdf(p, y, m, rows) {
+    await ensureAllTypes();
+    if (!window.jspdf) await loadScript('vendor/jspdf.umd.min.js');
+    const { jsPDF } = window.jspdf; const doc = new jsPDF({ unit: 'mm', format: 'a4' });
+    const centersUsed = [...new Set(rows.map((r) => r.center_id))]; if (!centersUsed.length) centersUsed.push(S.center);
+    const W = 210, M = 15;
+    const header = async () => {
+      doc.setFillColor(0, 0, 0); doc.rect(0, 0, W, 34, 'F');
+      let x = M;
+      for (const c of centersUsed) { const im = await imgData(LOGO[c]); const h = 22, w = (im.w / im.h) * h; doc.addImage(im.data, 'PNG', x, 6, w, h); x += w + 6; }
+      doc.setTextColor(255, 255, 255); doc.setFont('helvetica', 'bold'); doc.setFontSize(16); doc.text('Registro de horas', W - M, 15, { align: 'right' });
+      doc.setFont('helvetica', 'normal'); doc.setFontSize(11); doc.text(`${MONTHS_L[m]} ${y}`, W - M, 23, { align: 'right' });
+      doc.setTextColor(0, 0, 0);
+    };
+    await header();
+    const total = rows.reduce((n, r) => n + r.minutes, 0);
+    doc.setFont('helvetica', 'bold'); doc.setFontSize(14); doc.text(p.name, M, 46);
+    doc.setFont('helvetica', 'normal'); doc.setFontSize(10);
+    doc.text(`Centros: ${centersUsed.map((c) => S.centers.find((x) => x.id === c).name).join(' · ')}`, M, 52);
+    doc.text(`Clases: ${rows.length}    Total: ${hfmt(total)}`, M, 58);
+    const cols = [M, M + 38, M + 70, M + 120, W - M];
+    const head = (yy) => { doc.setFillColor(235, 235, 235); doc.rect(M, yy - 5, W - 2 * M, 8, 'F'); doc.setFont('helvetica', 'bold'); doc.setFontSize(9);
+      ['Fecha', 'Horario', 'Clase', 'Centro', 'Horas'].forEach((t, i) => doc.text(t, i === 4 ? cols[4] - 2 : cols[i] + 2, yy, i === 4 ? { align: 'right' } : undefined)); doc.setFont('helvetica', 'normal'); };
+    let yy = 70; head(yy); yy += 8;
+    rows.forEach((r, idx) => {
+      if (yy > 280) { doc.addPage(); yy = 20; head(yy); yy += 8; }
+      if (idx % 2) { doc.setFillColor(248, 248, 248); doc.rect(M, yy - 5, W - 2 * M, 7, 'F'); }
+      const t = allTypes[r.class_type_id];
+      doc.text(`${DAYS_S[weekday(r.date)]} ${parse(r.date).getDate()}/${pad(m + 1)}/${y}`, cols[0] + 2, yy);
+      doc.text(`${r.start_time} - ${r.end_time}`, cols[1] + 2, yy);
+      doc.text(t ? t.name : '', cols[2] + 2, yy);
+      doc.text(S.centers.find((c) => c.id === r.center_id).name, cols[3] + 2, yy);
+      doc.text(hfmt(r.minutes), cols[4] - 2, yy, { align: 'right' });
+      yy += 7;
+    });
+    if (yy > 270) { doc.addPage(); yy = 20; }
+    doc.setDrawColor(0); doc.line(M, yy - 3, W - M, yy - 3);
+    doc.setFont('helvetica', 'bold'); doc.setFontSize(11); doc.text('TOTAL', cols[0] + 2, yy + 4); doc.text(hfmt(total), cols[4] - 2, yy + 4, { align: 'right' });
+    doc.setFont('helvetica', 'normal'); doc.setFontSize(8); doc.setTextColor(120);
+    doc.text(`Generado el ${fmtWhen(new Date().toISOString())} · App WA Entrenadores`, M, 290);
+    const fname = `horas_${p.name.normalize('NFD').replace(/[^\w]/g, '')}_${y}-${pad(m + 1)}.pdf`;
+    doc.save(fname); toast('PDF descargado');
   }
 
   // ---------------------------------------------------------------- PWA
