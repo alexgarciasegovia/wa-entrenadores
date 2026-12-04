@@ -94,7 +94,7 @@
       <h1>¿Quién eres?</h1><p class="sub">Toca tu perfil para entrar</p>
       <div class="profiles">${profiles.map((p) => `
         <button class="profile-tile" data-id="${p.id}">${avatar(p)}<div class="name">${esc(p.name)}</div>
-        ${p.role === 'admin' ? '<span class="badge accent" style="background:#fff;color:#000">Admin</span>' : p.has_account ? '<span class="badge">Entrenador</span>' : '<span class="badge warn">Primer acceso</span>'}</button>`).join('')}
+        ${!p.has_account ? '<span class="badge warn">Primer acceso</span>' : p.role === 'admin' ? '<span class="badge accent" style="background:#fff;color:#000">Admin</span>' : '<span class="badge">Entrenador</span>'}</button>`).join('')}
       </div>
       ${!profiles.length ? '<p class="empty-state">No hay perfiles todavía. Revisa la configuración de Supabase.</p>' : ''}
     </div>`;
