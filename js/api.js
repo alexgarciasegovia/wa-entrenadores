@@ -233,6 +233,9 @@
       },
       async closeAnnouncement(id, by) { ok(await sb.from('announcements').update({ closed_at: by ? new Date().toISOString() : null, closed_by: by || null }).eq('id', id)); },
       async deleteAnnouncement(id) { ok(await sb.from('announcements').delete().eq('id', id)); },
+      // ----- ficha pública de los entrenadores (admins)
+      coachProfiles: async () => ok(await sb.from('coach_profiles').select('*')),
+      async saveCoachProfile(c) { ok(await sb.from('coach_profiles').upsert(Object.assign({}, c, { updated_at: new Date().toISOString() }))); },
       // ----- elogios
       async complimentsEnabled() { const r = ok(await sb.from('app_settings').select('compliments_enabled').eq('id', 1).maybeSingle()); return r ? r.compliments_enabled : false; },
       async setComplimentsEnabled(on) { ok(await sb.from('app_settings').update({ compliments_enabled: !!on }).eq('id', 1)); },
@@ -552,6 +555,12 @@
       },
       async closeAnnouncement(id, by) { needAdmin(); Object.assign(annList().find((y) => y.id === id), { closed_at: by ? nowIso() : null, closed_by: by || null }); save(); },
       async deleteAnnouncement(id) { needAdmin(); db.ann = annList().filter((y) => y.id !== id); save(); },
+      // ----- ficha pública de los entrenadores (admins)
+      coachProfiles: () => wait(db.coach_profiles || []),
+      async saveCoachProfile(c) {
+        needAdmin(); if (c.profile_id !== session) throw new Error('Solo tu ficha');
+        db.coach_profiles = (db.coach_profiles || []).filter((x) => x.profile_id !== session).concat([Object.assign({}, c, { updated_at: nowIso() })]); save();
+      },
       // ----- elogios
       complimentsEnabled: async () => compData().enabled,
       async setComplimentsEnabled(on) { needAdmin(); compData().enabled = !!on; save(); },
@@ -572,7 +581,7 @@
         if (!d.enabled) throw new Error('Los elogios están desactivados');
         if (!(isAdmin() || clubAth(m))) throw new Error('Solo atletas del club y admins');
         const t = db.profiles.find((p) => p.id === to);
-        if (to === session || !clubAth(t)) throw new Error('No se puede enviar a esta persona');
+        if (to === session || !(clubAth(t) || (t && t.active && t.role === 'admin'))) throw new Error('No se puede enviar a esta persona');
         if (d.sends.some((x) => x.from_id === session && x.to_id === to && Date.now() - new Date(x.created_at) < 24 * 3600e3)) throw new Error('Solo puedes enviar un elogio cada 24 h a cada atleta');
         const c = d.list.find((x) => x.id === id); if (!c) throw new Error('Ese elogio ya no existe');
         const msg = t.sex === 'F' && (c.text_f || '').trim() ? c.text_f : c.text;

@@ -538,7 +538,8 @@
     const mine = assigns.filter((a) => a.coach_id === S.me.id && !isClosed(a.date, a.center_id)).sort((a, b) => (a.date + a.start_time).localeCompare(b.date + b.start_time));
     const centersTxt = myCenters().map((c) => c.name).join(' · ');
     const [y, m] = getYM();
-    const [hrows, incs] = await Promise.all([monthRows(y, m), API.incidents(S.center)]);
+    const [hrows, incs, cps] = await Promise.all([monthRows(y, m), API.incidents(S.center), isAdmin() ? API.coachProfiles().catch(() => []) : []]);
+    const myCoach = cps.find((x) => x.profile_id === S.me.id);
     const myRows = hrows.filter((r) => r.coach_id === S.me.id);
     const myIncs = incs.filter((i) => i.created_by === S.me.id);
     const main = shell('perfil', `
@@ -546,6 +547,10 @@
         <div class="muted small">${S.me.role === 'admin' ? 'Administrador' : 'Entrenador'} · ${esc(centersTxt)}</div>
         ${S.me.email ? `<div class="muted small">${esc(S.me.email)}</div>` : ''}</div></div>
       <button class="btn block" style="margin-top:10px" id="editme">📷 Cambiar foto o nombre</button>
+      ${isAdmin() ? `<div class="section-title">Mi ficha de entrenador <span class="muted small" style="text-transform:none;letter-spacing:0">(la ve el club)</span></div>
+        <button class="card row" id="coachme" style="width:100%;text-align:left"><div class="grow">${myCoach && (myCoach.bio || myCoach.specialty || myCoach.phone || myCoach.since_year || myCoach.snatch_rm || myCoach.cj_rm)
+          ? `<b>${esc(myCoach.specialty || 'Entrenador')}</b><div class="muted small">${[myCoach.phone ? '📞 ' + esc(myCoach.phone) : '', myCoach.since_year ? 'Desde ' + myCoach.since_year : '', myCoach.snatch_rm ? 'Arr ' + kg(myCoach.snatch_rm) : '', myCoach.cj_rm ? '2T ' + kg(myCoach.cj_rm) : ''].filter(Boolean).join(' · ') || 'Sin datos'}</div>`
+          : '<b>Rellena tu ficha</b><div class="muted small">Presentación, especialidad, teléfono y tus RMs</div>'}</div><span class="muted">✏️</span></button>` : ''}
       <div class="section-title">Mis próximos turnos</div>
       ${mine.length ? `<div class="list">${mine.slice(0, 12).map((a) => { const t = S.types.find((x) => x.id === a.class_type_id); return `<div class="card"><b>${fmtLong(a.date)}</b> · ${a.start_time}–${a.end_time}<div class="muted small">${esc(S.centers.find((c) => c.id === a.center_id).name)}${t ? ' · ' + esc(t.name) : ''}</div></div>`; }).join('')}</div>` : '<div class="card muted">No tienes turnos en los próximos 30 días.</div>'}
       <div class="section-title">Mis horas</div>
@@ -563,6 +568,7 @@
       `);
     bindMonthPicker(main, viewProfile);
     main.querySelector('#myhours').onclick = () => hoursSheet(S.me, y, m, myRows);
+    if (main.querySelector('#coachme')) main.querySelector('#coachme').onclick = () => coachEditSheet(myCoach, viewProfile);
     on(main, '[data-myinc]', 'click', (el) => incidentSheet(myIncs.find((i) => i.id === el.dataset.myinc)));
     on(main, '[data-col]', 'click', async (el) => {
       try { await API.updateMyProfile({ color: el.dataset.col, photo_url: S.me.photo_url }); S.me.color = el.dataset.col; const p = profById(S.me.id); if (p) p.color = el.dataset.col; toast('Color guardado'); viewProfile(); } catch (e) { fail(e); }
@@ -1339,17 +1345,23 @@
 
   // ---------------------------------------------------------------- EQUIPO (club)
   async function viewTeam() {
-    S.profiles = await API.profiles();
+    let coachInfo = [];
+    [S.profiles, coachInfo] = await Promise.all([API.profiles(), API.coachProfiles().catch(() => [])]);
     const list = athletes();
+    const coaches = S.profiles.filter((p) => p.active && p.role === 'admin').sort((a, b) => a.name.localeCompare(b.name));
+    const ci = (id) => coachInfo.find((x) => x.profile_id === id) || {};
+    const coachSec = coaches.length ? `<div class="section-title">Entrenadores (${coaches.length})</div><div class="list">${coaches.map((p) => `
+      <button class="slot" data-co="${p.id}">${avatar(p)}<div class="grow"><b>${esc(p.name)}</b> <span class="badge accent">Entrenador</span><div class="muted small">${esc(ci(p.id).specialty || 'Club de competición')}</div></div><span class="muted">›</span></button>`).join('')}</div>` : '';
     const stats = isAdmin() ? await API.athleteStats() : [];
     const stOf = (id) => stats.find((x) => x.profile_id === id);
     const group = (sex, title) => { const l = list.filter((p) => (p.sex || '') === sex); return l.length ? `<div class="section-title">${title} (${l.length})</div><div class="list">${l.map((p) => { const st = stOf(p.id); return `
       <button class="slot" data-a="${p.id}">${avatar(p)}<div class="grow"><b>${esc(p.name)}</b><div class="muted small">${sexLabel(p.sex) || 'Sin datos'}${p.category ? ' · ' + catLabel(p.category) : ''}</div>
         ${isAdmin() ? `<div class="small" style="margin-top:2px">${st ? `⚖️ ${kg(st.bodyweight)} · Arr ${kg(st.snatch_rm)} · 2T ${kg(st.cj_rm)}` : '<span class="muted">Sin ficha</span>'}</div>` : ''}</div>
         ${isAdmin() && total(st) ? `<div class="totbox"><small>Total</small><b>${String(total(st)).replace('.', ',')}</b></div>` : ''}<span class="muted">›</span></button>`; }).join('')}</div>` : ''; };
-    const main = shell('equipo', `<p class="muted small">Atletas del club de competición${isAdmin() ? '. Los pesos y RMs solo los veis los admins y cada atleta.' : '.'}</p>
-      ${group('F', 'Femenino')}${group('M', 'Masculino')}${group('', 'Sin datos todavía')}
+    const main = shell('equipo', `<p class="muted small">Entrenadores y atletas del club de competición${isAdmin() ? '. Los pesos y RMs solo los veis los admins y cada atleta.' : '.'}</p>
+      ${coachSec}${group('F', 'Femenino')}${group('M', 'Masculino')}${group('', 'Sin datos todavía')}
       ${!list.length ? '<div class="empty-state">Todavía no hay atletas.</div>' : ''}`);
+    on(main, '[data-co]', 'click', (el) => { const p = profById(el.dataset.co); if (p.id === S.me.id) location.hash = '#/perfil'; else coachSheet(p, ci(p.id)); });
     on(main, '[data-a]', 'click', (el) => { const p = profById(el.dataset.a); if (isAdmin()) athleteSheet(p); else if (p.id === S.me.id) location.hash = '#/perfil'; else teammateSheet(p); });
   }
 
@@ -1491,6 +1503,48 @@
   }
 
 
+
+  // ---------------------------------------------------------------- FICHA DE ENTRENADOR (la ve todo el club)
+  const coachHtml = (p, c, pill) => `<div class="ath-head"><div class="ph">${avatar(p, 'xl')}${pill || ''}</div><h2>${esc(p.name)}</h2><span class="badge accent">Entrenador</span>
+      ${c.bio ? `<p class="coach-bio">“${esc(c.bio)}”</p>` : ''}</div>
+    <div class="list" style="margin-top:12px">
+      ${c.specialty ? `<div class="hrow"><span>🎯</span><span class="grow"><span class="muted small">Especialidad</span><br>${esc(c.specialty)}</span></div>` : ''}
+      ${c.since_year ? `<div class="hrow"><span>📅</span><span class="grow"><span class="muted small">Entrena en el club desde</span><br>${c.since_year}</span></div>` : ''}
+      ${c.phone ? `<a class="hrow" href="tel:${esc(c.phone.replace(/[^\d+]/g, ''))}"><span>📞</span><span class="grow"><span class="muted small">Teléfono</span><br>${esc(c.phone)}</span><span class="muted">Llamar ›</span></a>` : ''}
+    </div>
+    ${c.snatch_rm || c.cj_rm ? `<div class="stats" style="margin-top:12px"><div><small>RM arrancada</small><b>${kg(c.snatch_rm)}</b></div><div><small>RM dos tiempos</small><b>${kg(c.cj_rm)}</b></div></div>` : ''}`;
+  async function coachSheet(p, c) {
+    const pill = await complimentPill(p);
+    sheet(coachHtml(p, c || {}, pill), (s) => bindPill(s, p, () => coachSheet(p, c)));
+  }
+  async function coachEditSheet(c, after) {
+    const v = Object.assign({ bio: '', specialty: '', since_year: '', phone: '', snatch_rm: '', cj_rm: '' }, c || {});
+    const n = (x) => (x == null ? '' : String(x).replace('.', ','));
+    sheet(`<h2>Mi ficha de entrenador</h2><p class="muted small">La ve todo el club en Equipo. Todo es opcional.</p>
+      <form id="f" style="margin-top:12px">
+        <label class="field"><span>Frase de presentación</span><input type="text" id="bio" maxlength="200" value="${esc(v.bio || '')}" placeholder="p. ej. ¡A por esos PRs!"></label>
+        <label class="field"><span>Especialidad</span><input type="text" id="spec" maxlength="80" value="${esc(v.specialty || '')}" placeholder="p. ej. Técnica de arrancada"></label>
+        <label class="field"><span>Entrena en el club desde (año)</span><input type="text" inputmode="numeric" id="since" maxlength="4" value="${esc(v.since_year || '')}" placeholder="p. ej. 2019"></label>
+        <label class="field"><span>Teléfono de contacto</span><input type="tel" id="phone" maxlength="30" value="${esc(v.phone || '')}" placeholder="p. ej. 600 123 456"></label>
+        <div class="grid2"><label class="field"><span>RM arrancada (kg)</span><input type="text" inputmode="decimal" id="sn" value="${n(v.snatch_rm)}"></label>
+        <label class="field"><span>RM dos tiempos (kg)</span><input type="text" inputmode="decimal" id="cj" value="${n(v.cj_rm)}"></label></div>
+        <button class="btn primary block">Guardar</button></form>`, (s) => {
+      s.querySelector('#f').onsubmit = async (e) => {
+        e.preventDefault();
+        const val = (id) => s.querySelector(id).value.trim();
+        const dec = (id) => { const x = val(id).replace(',', '.'); return x === '' ? null : Number(x); };
+        const yr = val('#since') ? parseInt(val('#since'), 10) : null;
+        const sn = dec('#sn'), cj = dec('#cj');
+        if (yr != null && !(yr >= 1950 && yr <= new Date().getFullYear())) return toast('Revisa el año', true);
+        if ([sn, cj].some((x) => x != null && !(x >= 0 && x <= 400))) return toast('Revisa los kilos', true);
+        try {
+          await API.saveCoachProfile({ profile_id: S.me.id, bio: val('#bio') || null, specialty: val('#spec') || null, since_year: yr, phone: val('#phone') || null, snatch_rm: sn, cj_rm: cj });
+          toast('Ficha guardada'); closeSheet(); after();
+        } catch (err) { fail(err); }
+      };
+    });
+  }
+
   // ---------------------------------------------------------------- ELOGIOS
   // Perfil de un compañero (sin datos privados) para los atletas
   async function teammateSheet(p) {
@@ -1500,7 +1554,7 @@
   const complimentFor = (c, p) => (p && p.sex === 'F' && (c.text_f || '').trim() ? c.text_f : c.text);
   // Devuelve la pastilla "Dile algo bonito" si se puede enviar un elogio a esta persona
   async function complimentPill(p) {
-    if (!p || p.id === S.me.id || !isClubAthlete(p) || !(isAdmin() || isClubAthlete(S.me))) return '';
+    if (!p || p.id === S.me.id || !(isClubAthlete(p) || p.role === 'admin') || !(isAdmin() || isClubAthlete(S.me))) return '';
     try {
       const [on, list, sent] = await Promise.all([API.complimentsEnabled(), API.compliments(), API.mySentToday()]);
       if (!on || !list.length || sent.includes(p.id)) return '';

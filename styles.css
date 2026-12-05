@@ -21,7 +21,8 @@ body.c-club { --accent: #00676A; --accent-text: #2bb5ae; --on-accent: #fff; }
 
 * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
 html, body { margin: 0; background: var(--bg); color: var(--text); }
-body { font: 15px/1.4 -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif; min-height: 100dvh; overscroll-behavior-y: none; }
+body { font: 15px/1.4 -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif; min-height: 100dvh; }
+html { overscroll-behavior-y: none; }
 button, input, select, textarea { font: inherit; color: inherit; }
 button { cursor: pointer; }
 h1, h2, h3 { margin: 0; line-height: 1.2; }
@@ -265,8 +266,12 @@ a.btn { text-decoration: none; color: inherit; }
 b.today { color: var(--accent-text); }
 
 /* ---------- tandas, temporadas, perfil centrado y móvil sin desbordes ---------- */
-html, body { overflow-x: hidden; max-width: 100%; }
-.main, .sheet-body { overflow-x: hidden; }
+/* Sin desbordes horizontales. Ojo: "clip" (no "hidden") en html/body/.main para no crear
+   contenedores de scroll que en Android bloquean el deslizar vertical. */
+html { overflow-x: hidden; overflow-x: clip; max-width: 100%; }
+body { overflow-x: clip; max-width: 100%; }
+.main { overflow-x: clip; }
+.sheet-body { overflow-x: hidden; }
 input, select, textarea { min-width: 0; max-width: 100%; }
 input[type=date], input[type=time] { -webkit-appearance: none; appearance: none; display: block; min-height: 46px; text-align: left; line-height: 1.2; }
 input[type=date]::-webkit-date-and-time-value, input[type=time]::-webkit-date-and-time-value { text-align: left; }
@@ -321,3 +326,5 @@ textarea.short { min-height: 76px; }
 .pickrow { cursor: pointer; }
 .pickrow input { width: 20px; height: 20px; flex: none; accent-color: var(--accent-text); }
 .pickrow .avatar { width: 30px; height: 30px; font-size: 12px; }
+.coach-bio { margin: 6px 0 0; font-style: italic; color: #ddd; max-width: 320px; word-break: break-word; }
+a.hrow { color: inherit; text-decoration: none; }
