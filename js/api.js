@@ -141,6 +141,10 @@
         ok(await sb.from('incidents').insert(Object.assign({}, inc, { photo_path })));
       },
       async updateIncident(id, patch) { ok(await sb.from('incidents').update(patch).eq('id', id)); },
+      async deleteIncident(i) {
+        ok(await sb.from('incidents').delete().eq('id', i.id));
+        if (i.photo_path) await sb.storage.from('incidencias').remove([i.photo_path]);
+      },
       async photoUrl(path) {
         const r = await sb.storage.from('incidencias').createSignedUrl(path, 3600);
         return r.error ? null : r.data.signedUrl;
@@ -472,6 +476,7 @@
         save();
       },
       async updateIncident(id, patch) { needAdmin(); Object.assign(db.incidents.find((i) => i.id === id), patch); save(); },
+      async deleteIncident(i) { needAdmin(); db.incidents = db.incidents.filter((x) => x.id !== i.id); db.notifications = db.notifications.filter((n) => !(n.kind === 'message' && n.ref === i.id)); save(); },
       photoUrl: async (p) => p,
       // ----- fase 3
       async updateMyAthlete(a) { Object.assign(me(), { sex: a.sex || null, category: a.category || null }); save(); },

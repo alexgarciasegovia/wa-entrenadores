@@ -924,7 +924,13 @@
       ${i.photo_path ? '<img id="ph" class="inc-photo" alt="Foto de la incidencia">' : ''}
       ${i.status === 'closed' ? `<div class="section-title">${fb ? 'Respuesta' : 'Resolución'}</div><div class="card"><div>${esc(i.resolution || '')}</div><div class="muted small" style="margin-top:6px">${esc(cb ? cb.name : '')} · ${i.closed_at ? fmtWhen(i.closed_at) : ''}</div></div>` : ''}
       ${isAdmin() && i.status === 'open' ? `<div class="section-title">${fb ? 'Responder y cerrar' : 'Cerrar incidencia'}</div><label class="field"><textarea id="res" style="min-height:80px" placeholder="${fb ? 'Tu respuesta (obligatoria)' : '¿Cómo se ha resuelto? (obligatorio)'}"></textarea></label><button class="btn primary block" id="close">${fb ? 'Responder y cerrar' : 'Cerrar incidencia'}</button>` : ''}
-      ${isAdmin() && i.status === 'closed' ? '<button class="btn ghost block" style="margin-top:12px" id="reopen">Reabrir</button>' : ''}`, async (s) => {
+      ${isAdmin() && i.status === 'closed' ? '<button class="btn ghost block" style="margin-top:12px" id="reopen">Reabrir</button>' : ''}
+      ${isAdmin() ? `<button class="btn danger block" style="margin-top:8px" id="delinc">🗑 Eliminar ${fb ? 'mensaje' : 'incidencia'} definitivamente</button>` : ''}`, async (s) => {
+      const di = s.querySelector('#delinc');
+      if (di) di.onclick = async () => {
+        if (!(await confirmSheet(fb ? 'Eliminar mensaje' : 'Eliminar incidencia', 'Se borra para siempre, con su foto y su respuesta. No se puede deshacer.', 'Eliminar', true))) return incidentSheet(i);
+        try { await API.deleteIncident(i); toast(fb ? 'Mensaje eliminado' : 'Incidencia eliminada'); route(); } catch (e) { fail(e); }
+      };
       if (i.photo_path) { const u = await API.photoUrl(i.photo_path); if (u) s.querySelector('#ph').src = u; }
       const c = s.querySelector('#close');
       if (c) c.onclick = async () => {
@@ -1674,13 +1680,13 @@
       <div class="list">${rec.map(({ r, p }) => `<div class="hrow">${avatar(p)}<span class="grow">${esc(p.name)}</span><span class="small ${r.read_at ? '' : 'muted'}">${r.dismissed_at ? 'Lo ha quitado' : r.read_at ? '👁 Leído' : 'Sin leer'}</span></div>`).join('') || '<div class="card muted">Nadie.</div>'}</div>
       ${act ? '<button class="btn block" style="margin-top:12px" id="edit">✏️ Editar o cambiar destinatarios</button><button class="btn primary block" style="margin-top:8px" id="close">Cerrar aviso</button>' : ''}
       ${a.closed_at && (!a.expires_at || new Date(a.expires_at) > new Date()) ? '<button class="btn ghost block" style="margin-top:12px" id="reopen">Reabrir</button>' : ''}
-      <button class="btn danger block" style="margin-top:8px" id="del">Borrar aviso</button>`, (s) => {
+      <button class="btn danger block" style="margin-top:8px" id="del">🗑 Eliminar aviso definitivamente</button>`, (s) => {
       const e = s.querySelector('#edit'); if (e) e.onclick = () => annEditSheet(a);
       const c = s.querySelector('#close'); if (c) c.onclick = async () => { try { await API.closeAnnouncement(a.id, S.me.id); toast('Aviso cerrado'); route(); } catch (err) { fail(err); } };
       const ro = s.querySelector('#reopen'); if (ro) ro.onclick = async () => { try { await API.closeAnnouncement(a.id, null); toast('Aviso reabierto'); route(); } catch (err) { fail(err); } };
       s.querySelector('#del').onclick = async () => {
-        if (!(await confirmSheet('Borrar aviso', 'Se borra el aviso y desaparece de la campana de todos.', 'Borrar', true))) return annDetailSheet(a);
-        try { await API.deleteAnnouncement(a.id); toast('Aviso borrado'); route(); } catch (err) { fail(err); }
+        if (!(await confirmSheet('Eliminar aviso', 'Se borra para siempre y desaparece de la campana de todos. No se puede deshacer.', 'Eliminar', true))) return annDetailSheet(a);
+        try { await API.deleteAnnouncement(a.id); toast('Aviso eliminado'); route(); } catch (err) { fail(err); }
       };
     });
   }
