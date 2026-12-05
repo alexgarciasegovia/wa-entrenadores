@@ -460,11 +460,14 @@
       body = weekGrid(dates, assigns, (s) => { const t = typeById(s.class_type_id); return `<button class="cell" style="background:${t ? esc(t.color) : '#333'}" data-workout="${s.class_type_id}" data-date="${s.date}"><span class="n">${t ? esc(t.name) : ''}</span></button>`; });
     } else if (range === 'day') {
       const ts = typesOf(S.date);
-      body = dayChips(mon) + dayBanner(S.date) + (ts.length ? `<div class="pills">${ts.map((t) => typePill(t, wk(S.date, t.id), S.date)).join('')}</div>` : '<div class="empty-state">Sin clases este día.</div>');
+      body = dayChips(mon) + dayBanner(S.date) + (ts.length ? `<div class="pills stack">${ts.map((t) => typePill(t, wk(S.date, t.id), S.date)).join('')}</div>` : '<div class="empty-state">Sin clases este día.</div>');
     } else {
-      body = dates.map((d) => { const ts = typesOf(d); const sp = specialOf(d);
-        if (sp && sp.kind === 'closed') return `<div class="dayblock"><h3>${fmtLong(d)}</h3><div class="closed-banner"><b>🔒 Cerrado</b><span>${esc(sp.reason)}</span></div></div>`;
-        return ts.length ? `<div class="dayblock"><h3 class="${d === today() ? 'today' : ''}">${fmtLong(d)}</h3><div class="pills">${ts.map((t) => typePill(t, wk(d, t.id), d)).join('')}</div></div>` : ''; }).join('');
+      // Semana: una columna por día, con los tipos de clase siempre en el mismo orden
+      const cols = dates.filter((d, i) => i < 5 || typesOf(d).length || specialOf(d));
+      const mark = (w) => (w ? (w.published ? '✓' : '✎') : isAdmin() ? '·' : '');
+      body = `<div class="pweek" style="grid-template-columns:repeat(${cols.length}, minmax(0,1fr))">${cols.map((d) => { const sp = specialOf(d); return `<div class="h ${d === today() ? 'today' : ''} ${isAdmin() ? 'tap' : ''}" ${isAdmin() ? `data-dayopt="${d}"` : ''}>${DAYS_S[weekday(d)]}<br>${parse(d).getDate()}${sp ? `<span class="hs ${sp.kind}">${sp.kind === 'closed' ? 'Cerrado' : 'Cambios'}</span>` : ''}</div>`; }).join('')}
+        ${cols.map((d) => `<div class="pcol">${isClosed(d) ? '<div class="cell closed" style="min-height:80px"></div>' : typesOf(d).map((t) => { const w = wk(d, t.id); return `<button class="ptype" style="background:${esc(t.color)}" data-workout="${t.id}" data-date="${d}"><span class="n">${esc(t.name)}</span>${mark(w) ? `<span class="m">${mark(w)}</span>` : ''}</button>`; }).join('')}</div>`).join('')}</div>
+        <p class="muted small" style="margin-top:10px">✓ entreno publicado${isAdmin() ? ' · ✎ borrador · · sin entreno' : ''}. Toca una clase para abrir su entreno.</p>`;
     }
     const main = shell('clases', `
       <div class="toolbar"><div class="seg" id="mode"><button data-m="grid" class="${mode === 'grid' ? 'on' : ''}">Horario</button><button data-m="pills" class="${mode === 'pills' ? 'on' : ''}">Clases</button></div>
