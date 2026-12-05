@@ -427,7 +427,7 @@
       },
       async updateComment(id, body) { const c = db.comments.find((x) => x.id === id); if (c.author_id !== session) throw new Error('Solo puedes editar tus comentarios'); Object.assign(c, { body, updated_at: new Date().toISOString() }); save(); },
       async deleteComment(id) { const c = db.comments.find((x) => x.id === id); if (c.author_id !== session) throw new Error('Solo puedes borrar tus comentarios'); db.comments = db.comments.filter((x) => x.id !== id); save(); },
-      incidents: (c) => wait((db.incidents || []).filter((i) => i.center_id === c && hasCenter(c)).sort((a, b) => b.created_at.localeCompare(a.created_at))),
+      incidents: (c) => wait((db.incidents || []).filter((i) => i.center_id === c && hasCenter(c) && (!i.private || i.created_by === session || isAdmin())).sort((a, b) => b.created_at.localeCompare(a.created_at))),
       async createIncident(inc, photo) {
         let photo_path = null;
         if (photo) photo_path = await new Promise((r) => { const fr = new FileReader(); fr.onload = () => r(fr.result); fr.readAsDataURL(photo); });

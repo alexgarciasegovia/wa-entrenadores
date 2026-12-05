@@ -199,7 +199,7 @@
     { id: 'entreno', label: 'Entreno', ic: '🏋️' },
     { id: 'competiciones', label: 'Competiciones', ic: '🏆' },
     { id: 'equipo', label: 'Equipo', ic: '👥' },
-    { id: 'incidencias', label: 'Incidencias', ic: '⚠️' },
+    { id: 'incidencias', label: 'Feedback', ic: '💬' },
     { id: 'gestion', label: 'Gestión', ic: '⚙️', admin: true },
   ];
   window.addEventListener('hashchange', () => { if (S.me && S.center) route(); });
@@ -551,8 +551,8 @@
       <div class="section-title">Mis horas</div>
       ${monthPicker(y, m)}
       <button class="card row" id="myhours" style="width:100%;text-align:left"><div class="grow"><b>${MONTHS_L[m]} ${y}</b><div class="muted small">${myRows.length} clases · ver detalle y PDF</div></div><b style="font-size:22px">${hfmt(myRows.reduce((n, r) => n + r.minutes, 0))}</b><span class="muted">›</span></button>
-      <div class="section-title">Mis incidencias (este centro)</div>
-      ${myIncs.length ? `<div class="list">${myIncs.slice(0, 10).map((i) => `<button class="slot" data-myinc="${i.id}"><span class="typebar" style="background:${PRIO[i.priority][1]}"></span><div class="grow"><b>${esc(i.title)}</b><div class="muted small">${i.status === 'open' ? 'Abierta' : 'Cerrada'} · ${fmtWhen(i.created_at)}</div></div><span class="muted">›</span></button>`).join('')}</div>` : '<div class="card muted">No has creado incidencias en este centro.</div>'}
+      <div class="section-title">${isFB() ? 'Mi feedback' : 'Mis incidencias (este centro)'}</div>
+      ${myIncs.length ? `<div class="list">${myIncs.slice(0, 10).map((i) => `<button class="slot" data-myinc="${i.id}"><span class="typebar" style="background:${PRIO[i.priority][1]}"></span><div class="grow"><b>${esc(i.title)}</b><div class="muted small">${i.status === 'open' ? 'Abierta' : 'Cerrada'} · ${fmtWhen(i.created_at)}</div></div><span class="muted">›</span></button>`).join('')}</div>` : `<div class="card muted">${isFB() ? 'No has enviado feedback.' : 'No has creado incidencias en este centro.'}</div>`}
       <div class="section-title">Mi color</div>
       <div class="colors" id="colors">${COLORS.map((c) => `<button data-col="${c}" class="${c.toLowerCase() === (S.me.color || '').toLowerCase() ? 'on' : ''}" style="background:${c}"></button>`).join('')}</div>
       <div class="section-title">Cuenta</div>
@@ -832,22 +832,30 @@
   // ---------------------------------------------------------------- INCIDENCIAS
   const PRIO = { muy_alta: ['Muy alta', '#EF4444'], alta: ['Alta', '#F97316'], media: ['Media', '#EAB308'], baja: ['Baja', '#64748B'] };
   const prioTag = (p) => `<span class="prio" style="background:${PRIO[p][1]}">${PRIO[p][0]}</span>`;
+  // En el club las incidencias se llaman "Feedback" (categoría App/Club y pueden ser privadas)
+  const isFB = () => S.center === 'club';
+  let incMine = false; // filtro «Mis mensajes» (no se guarda entre sesiones)
+  const CAT = { app: '📱 App', club: '🏋️ Club' };
+  const incTags = (i) => `${i.category ? `<span class="badge">${CAT[i.category]}</span>` : ''}${i.private ? '<span class="badge warn">🔒 Solo entrenadores</span>' : ''}`;
   async function viewIncidents() {
-    const f = S.view.incStatus || 'open', pf = S.view.incPrio || 'all';
+    const fb = isFB();
+    const f = S.view.incStatus || 'open', pf = S.view.incPrio || 'all', mineOnly = fb && incMine;
     const all = await API.incidents(S.center);
-    const list = all.filter((i) => (f === 'all' || i.status === f) && (pf === 'all' || i.priority === pf))
+    const list = all.filter((i) => (f === 'all' || i.status === f) && (pf === 'all' || i.priority === pf) && (!mineOnly || i.created_by === S.me.id))
       .sort((a, b) => (a.status === b.status ? 0 : a.status === 'open' ? -1 : 1) || Object.keys(PRIO).indexOf(a.priority) - Object.keys(PRIO).indexOf(b.priority) || b.created_at.localeCompare(a.created_at));
     const nOpen = all.filter((i) => i.status === 'open').length;
     const main = shell('incidencias', `
-      <button class="btn primary block" id="new">＋ Nueva incidencia</button>
-      <div class="toolbar" style="margin-top:12px"><div class="seg" id="st">${[['open', `Abiertas (${nOpen})`], ['closed', 'Cerradas'], ['all', 'Todas']].map(([k, l]) => `<button data-s="${k}" class="${k === f ? 'on' : ''}">${l}</button>`).join('')}</div></div>
+      <button class="btn primary block" id="new">${fb ? '＋ Nuevo feedback' : '＋ Nueva incidencia'}</button>
+      ${fb ? `<div class="seg vis" id="mine" style="margin-top:12px"><button data-m="0" class="${mineOnly ? '' : 'on'}">Todos</button><button data-m="1" class="${mineOnly ? 'on' : ''}">Mis mensajes</button></div>` : ''}
+      <div class="toolbar" style="margin-top:${fb ? 8 : 12}px"><div class="seg" id="st">${[['open', `Abiertas (${nOpen})`], ['closed', 'Cerradas'], ['all', 'Todas']].map(([k, l]) => `<button data-s="${k}" class="${k === f ? 'on' : ''}">${l}</button>`).join('')}</div></div>
       <div class="pills" style="margin-bottom:12px">${[['all', 'Todas', '#333']].concat(Object.entries(PRIO).map(([k, v]) => [k, v[0], v[1]])).map(([k, l, c]) => `<button class="chip ${k === pf ? 'on' : ''}" data-p="${k}" ${k !== 'all' ? `style="--c:${c}"` : ''}>${l}</button>`).join('')}</div>
       <div class="list">${list.map((i) => { const a = profById(i.created_by); return `
         <button class="slot inc ${i.status}" data-i="${i.id}"><span class="typebar" style="background:${PRIO[i.priority][1]}"></span>
-          <div class="grow"><div class="row" style="flex-wrap:wrap">${prioTag(i.priority)}${i.status === 'closed' ? '<span class="badge">Cerrada</span>' : ''}${i.photo_path ? '<span class="muted small">📷</span>' : ''}</div>
+          <div class="grow"><div class="row" style="flex-wrap:wrap">${prioTag(i.priority)}${incTags(i)}${i.status === 'closed' ? '<span class="badge">Cerrada</span>' : ''}${i.photo_path ? '<span class="muted small">📷</span>' : ''}</div>
           <b style="display:block;margin-top:4px">${esc(i.title)}</b>${i.description ? `<div class="muted small clamp">${esc(i.description)}</div>` : ''}
-          <div class="muted small">${esc(a ? a.name : '')} · ${fmtWhen(i.created_at)}</div></div><span class="muted">›</span></button>`; }).join('') || '<div class="empty-state">No hay incidencias con este filtro. 🎉</div>'}</div>`);
+          <div class="muted small">${esc(a ? a.name : '')} · ${fmtWhen(i.created_at)}</div></div><span class="muted">›</span></button>`; }).join('') || `<div class="empty-state">${fb ? (mineOnly ? 'No has enviado feedback con este filtro.' : 'No hay feedback con este filtro.') : 'No hay incidencias con este filtro. 🎉'}</div>`}</div>`);
     main.querySelector('#new').onclick = newIncidentSheet;
+    on(main, '[data-m]', 'click', (el) => { incMine = el.dataset.m === '1'; viewIncidents(); });
     on(main, '[data-s]', 'click', (el) => { S.view.incStatus = el.dataset.s; saveView(); viewIncidents(); });
     on(main, '[data-p]', 'click', (el) => { S.view.incPrio = el.dataset.p; saveView(); viewIncidents(); });
     on(main, '[data-i]', 'click', (el) => incidentSheet(all.find((i) => i.id === el.dataset.i)));
@@ -865,15 +873,21 @@
   }
 
   function newIncidentSheet() {
-    let prio = 'media', photo = null;
-    sheet(`<h2>Nueva incidencia</h2><form id="f" style="margin-top:12px">
-      <label class="field"><span>Título</span><input type="text" id="title" required placeholder="p. ej. Remo nº 3 no funciona"></label>
-      <label class="field"><span>Descripción</span><textarea id="desc" style="min-height:90px" placeholder="Explica qué pasa"></textarea></label>
+    const fb = isFB();
+    let prio = 'media', photo = null, cat = 'club', priv = false;
+    sheet(`<h2>${fb ? 'Nuevo feedback' : 'Nueva incidencia'}</h2><form id="f" style="margin-top:12px">
+      ${fb ? `<div class="field"><span class="muted small">¿Sobre qué es?</span><div class="seg vis" id="cat" style="margin-top:6px"><button type="button" data-c="app">📱 La app</button><button type="button" data-c="club" class="on">🏋️ El club</button></div></div>
+      <div class="field"><span class="muted small">¿Quién lo puede ver?</span><div class="seg vis" id="vis" style="margin-top:6px"><button type="button" data-v="0" class="on">👥 Público</button><button type="button" data-v="1">🔒 Solo entrenadores</button></div>
+        <p class="muted small" id="vhint" style="margin:6px 0 12px">Lo ve todo el club.</p></div>` : ''}
+      <label class="field"><span>Título</span><input type="text" id="title" required placeholder="${fb ? 'p. ej. Más técnica de arrancada' : 'p. ej. Remo nº 3 no funciona'}"></label>
+      <label class="field"><span>${fb ? 'Mensaje' : 'Descripción'}</span><textarea id="desc" style="min-height:90px" placeholder="${fb ? 'Cuéntanos qué piensas' : 'Explica qué pasa'}"></textarea></label>
       <div class="field"><span class="muted small">Prioridad</span><div class="pills" id="prio" style="margin-top:6px">${Object.entries(PRIO).map(([k, v]) => `<button type="button" class="chip ${k === prio ? 'on' : ''}" data-p="${k}" style="--c:${v[1]}">${v[0]}</button>`).join('')}</div></div>
       <div class="field"><span class="muted small">Foto (opcional)</span>
         <label class="btn block ghost" style="margin-top:6px">📷 Hacer foto o elegir de la galería<input type="file" id="photo" accept="image/*" hidden></label>
         <img id="prev" class="inc-photo hidden" alt=""></div>
-      <button class="btn primary block" id="go">Crear incidencia</button></form>`, (s) => {
+      <button class="btn primary block" id="go">${fb ? 'Enviar feedback' : 'Crear incidencia'}</button></form>`, (s) => {
+      on(s, '#cat [data-c]', 'click', (el) => { cat = el.dataset.c; s.querySelectorAll('#cat button').forEach((b) => b.classList.toggle('on', b === el)); });
+      on(s, '#vis [data-v]', 'click', (el) => { priv = el.dataset.v === '1'; s.querySelectorAll('#vis button').forEach((b) => b.classList.toggle('on', b === el)); s.querySelector('#vhint').textContent = priv ? 'Solo lo ves tú y los entrenadores (admins).' : 'Lo ve todo el club.'; });
       on(s, '#prio [data-p]', 'click', (el) => { prio = el.dataset.p; s.querySelectorAll('#prio .chip').forEach((b) => b.classList.toggle('on', b === el)); });
       s.querySelector('#photo').onchange = async (e) => {
         const file = e.target.files[0]; if (!file) return;
@@ -882,27 +896,30 @@
       s.querySelector('#f').onsubmit = async (e) => {
         e.preventDefault(); const b = s.querySelector('#go'); b.disabled = true; b.textContent = 'Guardando…';
         try {
-          await API.createIncident({ center_id: S.center, title: s.querySelector('#title').value.trim(), description: s.querySelector('#desc').value.trim() || null, priority: prio, created_by: S.me.id }, photo);
-          toast('Incidencia creada'); closeSheet(); if (location.hash.startsWith('#/incidencias')) route(); else location.hash = '#/incidencias';
-        } catch (err) { fail(err); b.disabled = false; b.textContent = 'Crear incidencia'; }
+          const inc = { center_id: S.center, title: s.querySelector('#title').value.trim(), description: s.querySelector('#desc').value.trim() || null, priority: prio, created_by: S.me.id };
+          if (fb) Object.assign(inc, { category: cat, private: priv });
+          await API.createIncident(inc, photo);
+          toast(fb ? 'Feedback enviado' : 'Incidencia creada'); closeSheet(); if (location.hash.startsWith('#/incidencias')) route(); else location.hash = '#/incidencias';
+        } catch (err) { fail(err); b.disabled = false; b.textContent = fb ? 'Enviar feedback' : 'Crear incidencia'; }
       };
     });
   }
 
   function incidentSheet(i) {
     const a = profById(i.created_by), cb = profById(i.closed_by);
-    sheet(`<div class="row" style="flex-wrap:wrap">${prioTag(i.priority)}<span class="badge ${i.status === 'open' ? 'warn' : ''}">${i.status === 'open' ? 'Abierta' : 'Cerrada'}</span></div>
+    const fb = isFB();
+    sheet(`<div class="row" style="flex-wrap:wrap">${prioTag(i.priority)}${incTags(i)}<span class="badge ${i.status === 'open' ? 'warn' : ''}">${i.status === 'open' ? 'Abierta' : 'Cerrada'}</span></div>
       <h2 style="margin-top:8px">${esc(i.title)}</h2><p class="muted small">${esc(a ? a.name : '')} · ${fmtWhen(i.created_at)}</p>
       ${i.description ? `<div class="workout-text" style="min-height:0">${esc(i.description)}</div>` : ''}
       ${i.photo_path ? '<img id="ph" class="inc-photo" alt="Foto de la incidencia">' : ''}
-      ${i.status === 'closed' ? `<div class="section-title">Resolución</div><div class="card"><div>${esc(i.resolution || '')}</div><div class="muted small" style="margin-top:6px">${esc(cb ? cb.name : '')} · ${i.closed_at ? fmtWhen(i.closed_at) : ''}</div></div>` : ''}
-      ${isAdmin() && i.status === 'open' ? `<div class="section-title">Cerrar incidencia</div><label class="field"><textarea id="res" style="min-height:80px" placeholder="¿Cómo se ha resuelto? (obligatorio)"></textarea></label><button class="btn primary block" id="close">Cerrar incidencia</button>` : ''}
+      ${i.status === 'closed' ? `<div class="section-title">${fb ? 'Respuesta' : 'Resolución'}</div><div class="card"><div>${esc(i.resolution || '')}</div><div class="muted small" style="margin-top:6px">${esc(cb ? cb.name : '')} · ${i.closed_at ? fmtWhen(i.closed_at) : ''}</div></div>` : ''}
+      ${isAdmin() && i.status === 'open' ? `<div class="section-title">${fb ? 'Responder y cerrar' : 'Cerrar incidencia'}</div><label class="field"><textarea id="res" style="min-height:80px" placeholder="${fb ? 'Tu respuesta (obligatoria)' : '¿Cómo se ha resuelto? (obligatorio)'}"></textarea></label><button class="btn primary block" id="close">${fb ? 'Responder y cerrar' : 'Cerrar incidencia'}</button>` : ''}
       ${isAdmin() && i.status === 'closed' ? '<button class="btn ghost block" style="margin-top:12px" id="reopen">Reabrir</button>' : ''}`, async (s) => {
       if (i.photo_path) { const u = await API.photoUrl(i.photo_path); if (u) s.querySelector('#ph').src = u; }
       const c = s.querySelector('#close');
       if (c) c.onclick = async () => {
-        const r = s.querySelector('#res').value.trim(); if (!r) return toast('Escribe la resolución', true);
-        try { await API.updateIncident(i.id, { status: 'closed', resolution: r, closed_by: S.me.id, closed_at: new Date().toISOString() }); toast('Incidencia cerrada'); closeSheet(); route(); } catch (e) { fail(e); }
+        const r = s.querySelector('#res').value.trim(); if (!r) return toast(fb ? 'Escribe la respuesta' : 'Escribe la resolución', true);
+        try { await API.updateIncident(i.id, { status: 'closed', resolution: r, closed_by: S.me.id, closed_at: new Date().toISOString() }); toast(fb ? 'Feedback respondido' : 'Incidencia cerrada'); closeSheet(); route(); } catch (e) { fail(e); }
       };
       const ro = s.querySelector('#reopen');
       if (ro) ro.onclick = async () => { try { await API.updateIncident(i.id, { status: 'open', resolution: null, closed_by: null, closed_at: null }); toast('Reabierta'); closeSheet(); route(); } catch (e) { fail(e); } };
@@ -1446,8 +1463,8 @@
       <div class="section-title">Mis competiciones</div>
       ${mine.length ? compResultsHtml(mine, res, S.me.id) : '<div class="card muted">Todavía no estás inscrito en ninguna competición.</div>'}
       <div class="section-title">Mi historial</div>${logHtml(log, true)}
-      <div class="section-title">Mis incidencias</div>
-      ${myIncs.length ? `<div class="list">${myIncs.slice(0, 10).map((i) => `<button class="slot" data-myinc="${i.id}"><span class="typebar" style="background:${PRIO[i.priority][1]}"></span><div class="grow"><b>${esc(i.title)}</b><div class="muted small">${i.status === 'open' ? 'Abierta' : 'Cerrada'} · ${fmtWhen(i.created_at)}</div></div><span class="muted">›</span></button>`).join('')}</div>` : '<div class="card muted">No has creado incidencias.</div>'}
+      <div class="section-title">Mi feedback</div>
+      ${myIncs.length ? `<div class="list">${myIncs.slice(0, 10).map((i) => `<button class="slot" data-myinc="${i.id}"><span class="typebar" style="background:${PRIO[i.priority][1]}"></span><div class="grow"><b>${esc(i.title)}</b><div class="muted small">${i.status === 'open' ? 'Abierta' : 'Cerrada'} · ${fmtWhen(i.created_at)}</div></div><span class="muted">›</span></button>`).join('')}</div>` : '<div class="card muted">No has enviado feedback.</div>'}
       <div class="section-title">Mi color</div>
       <div class="colors" id="colors">${COLORS.map((c) => `<button data-col="${c}" class="${c.toLowerCase() === (S.me.color || '').toLowerCase() ? 'on' : ''}" style="background:${c}"></button>`).join('')}</div>
       <div class="section-title">Cuenta</div>
