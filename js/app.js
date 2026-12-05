@@ -1759,7 +1759,9 @@
       ${list.length || anns.length ? `<div class="row" style="margin:10px 0"><button class="btn sm grow" id="readall">✓ Marcar todas como leídas</button><button class="btn sm danger grow" id="delall">Borrar todas</button></div>` : ''}
       <div class="list">${annHtml}${list.map((n) => { const a = profById(n.actor_id); return `
         <button class="notif ${n.read_at ? '' : 'unread'}" data-n="${n.id}">${avatar(a)}<div class="grow" style="text-align:left">
-          ${n.kind === 'compliment'
+          ${n.kind === 'message'
+            ? `<div>💬 <b>${esc(a ? a.name : 'Alguien')}</b> ha enviado un mensaje: <b>${esc(n.label || '')}</b>${n.private ? ' <span class="badge warn">🔒 Solo entrenadores</span>' : ''}</div><div class="muted small">Buzón del club · ${fmtWhen(n.created_at)}</div>${n.body ? `<div class="nbody">“${esc(n.body)}”</div>` : ''}`
+            : n.kind === 'compliment'
             ? `<div>💛 <b>${esc(a ? a.name : 'Alguien')}</b> te ha enviado un elogio</div><div class="muted small">${fmtWhen(n.created_at)}</div><div class="nbody cmp-body">${esc(n.body)}</div>`
             : `<div><b>${esc(a ? a.name : 'Alguien')}</b> ha comentado en <b>${esc(n.label || 'un entreno')}</b>${n.private ? ' <span class="badge warn">🔒 Solo entrenadores</span>' : ''}</div>
           <div class="muted small">${esc(cName(n.center_id))}${n.date ? ' · ' + fmtLong(n.date) : ''} · ${fmtWhen(n.created_at)}</div>
@@ -1779,6 +1781,14 @@
     });
   }
   async function goToNotification(n) {
+    if (n.kind === 'message') {
+      if (!myCenters().some((c) => c.id === 'club')) return toast('No tienes acceso al club', true);
+      if (S.center !== 'club') { sessionStorage.setItem('wa_center_chosen', '1'); history.replaceState(null, '', '#/incidencias'); await enterCenter('club'); }
+      else if (location.hash !== '#/incidencias') { location.hash = '#/incidencias'; await new Promise((r) => setTimeout(r, 300)); }
+      else refreshBell(true);
+      try { const i = (await API.incidents('club')).find((x) => x.id === n.ref); if (i) incidentSheet(i); else toast('Ese mensaje ya no existe', true); } catch (e) { fail(e); }
+      return;
+    }
     if (!n.center_id || !n.date) return refreshBell(true);
     if (!myCenters().some((c) => c.id === n.center_id)) return toast('No tienes acceso a ese sector', true);
     S.date = n.date;

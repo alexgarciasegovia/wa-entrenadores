@@ -466,7 +466,10 @@
       async createIncident(inc, photo) {
         let photo_path = null;
         if (photo) photo_path = await new Promise((r) => { const fr = new FileReader(); fr.onload = () => r(fr.result); fr.readAsDataURL(photo); });
-        (db.incidents = db.incidents || []).push(Object.assign({ id: uid(), created_at: new Date().toISOString(), status: 'open' }, inc, { photo_path })); save();
+        const row = Object.assign({ id: uid(), created_at: new Date().toISOString(), status: 'open' }, inc, { photo_path });
+        (db.incidents = db.incidents || []).push(row);
+        if (row.center_id === 'club') notifyAdmins({ kind: 'message', actor_id: row.created_by, label: row.title, body: row.description, center_id: 'club', ref: row.id, private: !!row.private });
+        save();
       },
       async updateIncident(id, patch) { needAdmin(); Object.assign(db.incidents.find((i) => i.id === id), patch); save(); },
       photoUrl: async (p) => p,
