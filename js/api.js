@@ -202,12 +202,37 @@
       },
       async notifications() { return ok(await sb.from('notifications').select('*').order('created_at', { ascending: false }).limit(100)); },
       async unreadCount() {
-        const r = await sb.from('notifications').select('id', { count: 'exact', head: true }).is('read_at', null);
-        return r.error ? 0 : r.count || 0;
+        const [r, a] = await Promise.all([sb.from('notifications').select('id', { count: 'exact', head: true }).is('read_at', null), sb.rpc('my_announcements')]);
+        return (r.error ? 0 : r.count || 0) + (a.error ? 0 : (a.data || []).filter((x) => x.unread).length);
       },
-      async markAllRead() { ok(await sb.from('notifications').update({ read_at: new Date().toISOString() }).is('read_at', null)); },
+      async markAllRead() {
+        ok(await sb.from('notifications').update({ read_at: new Date().toISOString() }).is('read_at', null));
+        await rpc('mark_announcements', { p_ids: null, p_dismiss: false });
+      },
       async markRead(id) { ok(await sb.from('notifications').update({ read_at: new Date().toISOString() }).eq('id', id)); },
-      async deleteAllNotifications() { ok(await sb.from('notifications').delete().not('id', 'is', null)); },
+      async deleteAllNotifications() {
+        ok(await sb.from('notifications').delete().not('id', 'is', null));
+        await rpc('mark_announcements', { p_ids: null, p_dismiss: true });
+      },
+      // ----- avisos del club
+      myAnnouncements: () => rpc('my_announcements'),
+      markAnnouncements: (ids, dismiss) => rpc('mark_announcements', { p_ids: ids, p_dismiss: !!dismiss }),
+      async announcements() {
+        const l = ok(await sb.from('announcements').select('*, announcement_recipients(profile_id, read_at, dismissed_at)').order('created_at', { ascending: false }));
+        return l.map((a) => Object.assign(a, { recipients: a.announcement_recipients || [] }));
+      },
+      async saveAnnouncement(a, ids) {
+        let id = a.id;
+        const row = { title: a.title, body: a.body || null, to_all: !!a.to_all };
+        if (id) ok(await sb.from('announcements').update(row).eq('id', id));
+        else id = ok(await sb.from('announcements').insert(Object.assign(row, { duration: a.duration, created_by: a.created_by })).select('id').single()).id;
+        const cur = a.id ? ok(await sb.from('announcement_recipients').select('profile_id').eq('announcement_id', id)).map((r) => r.profile_id) : [];
+        const add = ids.filter((x) => !cur.includes(x)), del = cur.filter((x) => !ids.includes(x));
+        if (add.length) ok(await sb.from('announcement_recipients').insert(add.map((p) => ({ announcement_id: id, profile_id: p }))));
+        if (del.length) ok(await sb.from('announcement_recipients').delete().eq('announcement_id', id).in('profile_id', del));
+      },
+      async closeAnnouncement(id, by) { ok(await sb.from('announcements').update({ closed_at: by ? new Date().toISOString() : null, closed_by: by || null }).eq('id', id)); },
+      async deleteAnnouncement(id) { ok(await sb.from('announcements').delete().eq('id', id)); },
       // ----- elogios
       async complimentsEnabled() { const r = ok(await sb.from('app_settings').select('compliments_enabled').eq('id', 1).maybeSingle()); return r ? r.compliments_enabled : false; },
       async setComplimentsEnabled(on) { ok(await sb.from('app_settings').update({ compliments_enabled: !!on }).eq('id', 1)); },
@@ -263,6 +288,13 @@
         { id: uid(), text: '¡Qué bonito lo haces, amigo!', text_f: '¡Qué bonito lo haces, amiga!', sort: 2, created_at: nowIso() }] };
       return db.comp;
     };
+    const annList = () => (db.ann = db.ann || []);
+    const annActive = (a) => !a.closed_at && (!a.expires_at || a.expires_at > nowIso());
+    const myAnn = () => annList().map((a) => { const r = a.recipients.find((x) => x.profile_id === session && !x.dismissed_at); if (!r) return null;
+      const active = annActive(a); return { id: a.id, title: a.title, body: a.body, duration: a.duration, expires_at: a.expires_at, created_by: a.created_by, created_at: a.created_at, closed_at: a.closed_at, read_at: r.read_at, active, unread: (a.duration !== 'normal' && active) || !r.read_at }; })
+      .filter(Boolean).sort((a, b) => b.created_at.localeCompare(a.created_at));
+    const markAnn = (ids, dismiss) => annList().forEach((a) => { if (ids && !ids.includes(a.id)) return; const r = a.recipients.find((x) => x.profile_id === session); if (!r) return;
+      if (dismiss && a.duration !== 'normal' && annActive(a)) return; r.read_at = r.read_at || nowIso(); if (dismiss) r.dismissed_at = nowIso(); });
     const wait = (x) => new Promise((r) => setTimeout(() => r(clone(x)), 60));
 
     function seed() {
@@ -498,10 +530,28 @@
         save();
       },
       notifications: () => wait(db.notifications.filter((n) => n.profile_id === session).sort((a, b) => b.created_at.localeCompare(a.created_at)).slice(0, 100)),
-      unreadCount: async () => db.notifications.filter((n) => n.profile_id === session && !n.read_at).length,
-      async markAllRead() { db.notifications.forEach((n) => { if (n.profile_id === session && !n.read_at) n.read_at = nowIso(); }); save(); },
+      unreadCount: async () => db.notifications.filter((n) => n.profile_id === session && !n.read_at).length + myAnn().filter((a) => a.unread).length,
+      async markAllRead() { db.notifications.forEach((n) => { if (n.profile_id === session && !n.read_at) n.read_at = nowIso(); }); markAnn(null, false); save(); },
       async markRead(id) { const n = db.notifications.find((x) => x.id === id && x.profile_id === session); if (n) n.read_at = nowIso(); save(); },
-      async deleteAllNotifications() { db.notifications = db.notifications.filter((n) => n.profile_id !== session); save(); },
+      async deleteAllNotifications() { db.notifications = db.notifications.filter((n) => n.profile_id !== session); markAnn(null, true); save(); },
+      // ----- avisos del club
+      myAnnouncements: () => wait(myAnn()),
+      async markAnnouncements(ids, dismiss) { markAnn(ids, dismiss); save(); },
+      announcements: () => { needAdmin(); return wait(annList().slice().sort((a, b) => b.created_at.localeCompare(a.created_at))); },
+      async saveAnnouncement(a, ids) {
+        needAdmin(); let x = a.id && annList().find((y) => y.id === a.id);
+        if (!x) {
+          const c = nowIso(); const add = { '24h': 864e5, '7d': 7 * 864e5, '30d': 30 * 864e5 }[a.duration];
+          x = { id: uid(), duration: a.duration, created_by: a.created_by, created_at: c, expires_at: add ? new Date(Date.now() + add).toISOString() : null, closed_at: null, closed_by: null, recipients: [] };
+          annList().push(x);
+        }
+        Object.assign(x, { title: a.title, body: a.body || null, to_all: !!a.to_all });
+        x.recipients = x.recipients.filter((r) => ids.includes(r.profile_id));
+        ids.forEach((p) => { if (!x.recipients.some((r) => r.profile_id === p)) x.recipients.push({ profile_id: p, read_at: null, dismissed_at: null }); });
+        save();
+      },
+      async closeAnnouncement(id, by) { needAdmin(); Object.assign(annList().find((y) => y.id === id), { closed_at: by ? nowIso() : null, closed_by: by || null }); save(); },
+      async deleteAnnouncement(id) { needAdmin(); db.ann = annList().filter((y) => y.id !== id); save(); },
       // ----- elogios
       complimentsEnabled: async () => compData().enabled,
       async setComplimentsEnabled(on) { needAdmin(); compData().enabled = !!on; save(); },

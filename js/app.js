@@ -199,7 +199,7 @@
     { id: 'entreno', label: 'Entreno', ic: '🏋️' },
     { id: 'competiciones', label: 'Competiciones', ic: '🏆' },
     { id: 'equipo', label: 'Equipo', ic: '👥' },
-    { id: 'incidencias', label: 'Feedback', ic: '💬' },
+    { id: 'incidencias', label: 'Mensajes', ic: '💬' },
     { id: 'gestion', label: 'Gestión', ic: '⚙️', admin: true },
   ];
   window.addEventListener('hashchange', () => { if (S.me && S.center) route(); });
@@ -551,8 +551,8 @@
       <div class="section-title">Mis horas</div>
       ${monthPicker(y, m)}
       <button class="card row" id="myhours" style="width:100%;text-align:left"><div class="grow"><b>${MONTHS_L[m]} ${y}</b><div class="muted small">${myRows.length} clases · ver detalle y PDF</div></div><b style="font-size:22px">${hfmt(myRows.reduce((n, r) => n + r.minutes, 0))}</b><span class="muted">›</span></button>
-      <div class="section-title">${isFB() ? 'Mi feedback' : 'Mis incidencias (este centro)'}</div>
-      ${myIncs.length ? `<div class="list">${myIncs.slice(0, 10).map((i) => `<button class="slot" data-myinc="${i.id}"><span class="typebar" style="background:${PRIO[i.priority][1]}"></span><div class="grow"><b>${esc(i.title)}</b><div class="muted small">${i.status === 'open' ? 'Abierta' : 'Cerrada'} · ${fmtWhen(i.created_at)}</div></div><span class="muted">›</span></button>`).join('')}</div>` : `<div class="card muted">${isFB() ? 'No has enviado feedback.' : 'No has creado incidencias en este centro.'}</div>`}
+      <div class="section-title">${isFB() ? 'Mis mensajes' : 'Mis incidencias (este centro)'}</div>
+      ${myIncs.length ? `<div class="list">${myIncs.slice(0, 10).map((i) => `<button class="slot" data-myinc="${i.id}"><span class="typebar" style="background:${PRIO[i.priority][1]}"></span><div class="grow"><b>${esc(i.title)}</b><div class="muted small">${i.status === 'open' ? 'Abierta' : 'Cerrada'} · ${fmtWhen(i.created_at)}</div></div><span class="muted">›</span></button>`).join('')}</div>` : `<div class="card muted">${isFB() ? 'No has enviado mensajes.' : 'No has creado incidencias en este centro.'}</div>`}
       <div class="section-title">Mi color</div>
       <div class="colors" id="colors">${COLORS.map((c) => `<button data-col="${c}" class="${c.toLowerCase() === (S.me.color || '').toLowerCase() ? 'on' : ''}" style="background:${c}"></button>`).join('')}</div>
       <div class="section-title">Cuenta</div>
@@ -832,20 +832,23 @@
   // ---------------------------------------------------------------- INCIDENCIAS
   const PRIO = { muy_alta: ['Muy alta', '#EF4444'], alta: ['Alta', '#F97316'], media: ['Media', '#EAB308'], baja: ['Baja', '#64748B'] };
   const prioTag = (p) => `<span class="prio" style="background:${PRIO[p][1]}">${PRIO[p][0]}</span>`;
-  // En el club las incidencias se llaman "Feedback" (categoría App/Club y pueden ser privadas)
+  // En el club las incidencias se llaman «Mensajes» (buzón: categoría App/Club, pueden ser privados); los admins tienen además «Avisos»
   const isFB = () => S.center === 'club';
   let incMine = false; // filtro «Mis mensajes» (no se guarda entre sesiones)
   const CAT = { app: '📱 App', club: '🏋️ Club' };
   const incTags = (i) => `${i.category ? `<span class="badge">${CAT[i.category]}</span>` : ''}${i.private ? '<span class="badge warn">🔒 Solo entrenadores</span>' : ''}`;
   async function viewIncidents() {
     const fb = isFB();
+    const sub = fb && isAdmin() && location.hash.split('/')[2] === 'avisos' ? 'avisos' : 'buzon';
+    const subTabs = fb && isAdmin() ? `<div class="toolbar"><div class="seg scroll">${[['buzon', 'Buzón'], ['avisos', 'Avisos']].map(([k, l]) => `<button data-sub="${k}" class="${k === sub ? 'on' : ''}">${l}</button>`).join('')}</div></div>` : '';
+    if (sub === 'avisos') return viewAnnouncements(subTabs);
     const f = S.view.incStatus || 'open', pf = S.view.incPrio || 'all', mineOnly = fb && incMine;
     const all = await API.incidents(S.center);
     const list = all.filter((i) => (f === 'all' || i.status === f) && (pf === 'all' || i.priority === pf) && (!mineOnly || i.created_by === S.me.id))
       .sort((a, b) => (a.status === b.status ? 0 : a.status === 'open' ? -1 : 1) || Object.keys(PRIO).indexOf(a.priority) - Object.keys(PRIO).indexOf(b.priority) || b.created_at.localeCompare(a.created_at));
     const nOpen = all.filter((i) => i.status === 'open').length;
-    const main = shell('incidencias', `
-      <button class="btn primary block" id="new">${fb ? '＋ Nuevo feedback' : '＋ Nueva incidencia'}</button>
+    const main = shell('incidencias', `${subTabs}
+      <button class="btn primary block" id="new">${fb ? '＋ Nuevo mensaje' : '＋ Nueva incidencia'}</button>
       ${fb ? `<div class="seg vis" id="mine" style="margin-top:12px"><button data-m="0" class="${mineOnly ? '' : 'on'}">Todos</button><button data-m="1" class="${mineOnly ? 'on' : ''}">Mis mensajes</button></div>` : ''}
       <div class="toolbar" style="margin-top:${fb ? 8 : 12}px"><div class="seg" id="st">${[['open', `Abiertas (${nOpen})`], ['closed', 'Cerradas'], ['all', 'Todas']].map(([k, l]) => `<button data-s="${k}" class="${k === f ? 'on' : ''}">${l}</button>`).join('')}</div></div>
       <div class="pills" style="margin-bottom:12px">${[['all', 'Todas', '#333']].concat(Object.entries(PRIO).map(([k, v]) => [k, v[0], v[1]])).map(([k, l, c]) => `<button class="chip ${k === pf ? 'on' : ''}" data-p="${k}" ${k !== 'all' ? `style="--c:${c}"` : ''}>${l}</button>`).join('')}</div>
@@ -853,8 +856,9 @@
         <button class="slot inc ${i.status}" data-i="${i.id}"><span class="typebar" style="background:${PRIO[i.priority][1]}"></span>
           <div class="grow"><div class="row" style="flex-wrap:wrap">${prioTag(i.priority)}${incTags(i)}${i.status === 'closed' ? '<span class="badge">Cerrada</span>' : ''}${i.photo_path ? '<span class="muted small">📷</span>' : ''}</div>
           <b style="display:block;margin-top:4px">${esc(i.title)}</b>${i.description ? `<div class="muted small clamp">${esc(i.description)}</div>` : ''}
-          <div class="muted small">${esc(a ? a.name : '')} · ${fmtWhen(i.created_at)}</div></div><span class="muted">›</span></button>`; }).join('') || `<div class="empty-state">${fb ? (mineOnly ? 'No has enviado feedback con este filtro.' : 'No hay feedback con este filtro.') : 'No hay incidencias con este filtro. 🎉'}</div>`}</div>`);
+          <div class="muted small">${esc(a ? a.name : '')} · ${fmtWhen(i.created_at)}</div></div><span class="muted">›</span></button>`; }).join('') || `<div class="empty-state">${fb ? (mineOnly ? 'No has enviado mensajes con este filtro.' : 'No hay mensajes con este filtro.') : 'No hay incidencias con este filtro. 🎉'}</div>`}</div>`);
     main.querySelector('#new').onclick = newIncidentSheet;
+    on(main, '[data-sub]', 'click', (el) => (location.hash = '#/incidencias/' + el.dataset.sub));
     on(main, '[data-m]', 'click', (el) => { incMine = el.dataset.m === '1'; viewIncidents(); });
     on(main, '[data-s]', 'click', (el) => { S.view.incStatus = el.dataset.s; saveView(); viewIncidents(); });
     on(main, '[data-p]', 'click', (el) => { S.view.incPrio = el.dataset.p; saveView(); viewIncidents(); });
@@ -875,7 +879,7 @@
   function newIncidentSheet() {
     const fb = isFB();
     let prio = 'media', photo = null, cat = 'club', priv = false;
-    sheet(`<h2>${fb ? 'Nuevo feedback' : 'Nueva incidencia'}</h2><form id="f" style="margin-top:12px">
+    sheet(`<h2>${fb ? 'Nuevo mensaje' : 'Nueva incidencia'}</h2><form id="f" style="margin-top:12px">
       ${fb ? `<div class="field"><span class="muted small">¿Sobre qué es?</span><div class="seg vis" id="cat" style="margin-top:6px"><button type="button" data-c="app">📱 La app</button><button type="button" data-c="club" class="on">🏋️ El club</button></div></div>
       <div class="field"><span class="muted small">¿Quién lo puede ver?</span><div class="seg vis" id="vis" style="margin-top:6px"><button type="button" data-v="0" class="on">👥 Público</button><button type="button" data-v="1">🔒 Solo entrenadores</button></div>
         <p class="muted small" id="vhint" style="margin:6px 0 12px">Lo ve todo el club.</p></div>` : ''}
@@ -885,7 +889,7 @@
       <div class="field"><span class="muted small">Foto (opcional)</span>
         <label class="btn block ghost" style="margin-top:6px">📷 Hacer foto o elegir de la galería<input type="file" id="photo" accept="image/*" hidden></label>
         <img id="prev" class="inc-photo hidden" alt=""></div>
-      <button class="btn primary block" id="go">${fb ? 'Enviar feedback' : 'Crear incidencia'}</button></form>`, (s) => {
+      <button class="btn primary block" id="go">${fb ? 'Enviar mensaje' : 'Crear incidencia'}</button></form>`, (s) => {
       on(s, '#cat [data-c]', 'click', (el) => { cat = el.dataset.c; s.querySelectorAll('#cat button').forEach((b) => b.classList.toggle('on', b === el)); });
       on(s, '#vis [data-v]', 'click', (el) => { priv = el.dataset.v === '1'; s.querySelectorAll('#vis button').forEach((b) => b.classList.toggle('on', b === el)); s.querySelector('#vhint').textContent = priv ? 'Solo lo ves tú y los entrenadores (admins).' : 'Lo ve todo el club.'; });
       on(s, '#prio [data-p]', 'click', (el) => { prio = el.dataset.p; s.querySelectorAll('#prio .chip').forEach((b) => b.classList.toggle('on', b === el)); });
@@ -899,8 +903,8 @@
           const inc = { center_id: S.center, title: s.querySelector('#title').value.trim(), description: s.querySelector('#desc').value.trim() || null, priority: prio, created_by: S.me.id };
           if (fb) Object.assign(inc, { category: cat, private: priv });
           await API.createIncident(inc, photo);
-          toast(fb ? 'Feedback enviado' : 'Incidencia creada'); closeSheet(); if (location.hash.startsWith('#/incidencias')) route(); else location.hash = '#/incidencias';
-        } catch (err) { fail(err); b.disabled = false; b.textContent = fb ? 'Enviar feedback' : 'Crear incidencia'; }
+          toast(fb ? 'Mensaje enviado' : 'Incidencia creada'); closeSheet(); if (location.hash.startsWith('#/incidencias')) route(); else location.hash = '#/incidencias';
+        } catch (err) { fail(err); b.disabled = false; b.textContent = fb ? 'Enviar mensaje' : 'Crear incidencia'; }
       };
     });
   }
@@ -919,7 +923,7 @@
       const c = s.querySelector('#close');
       if (c) c.onclick = async () => {
         const r = s.querySelector('#res').value.trim(); if (!r) return toast(fb ? 'Escribe la respuesta' : 'Escribe la resolución', true);
-        try { await API.updateIncident(i.id, { status: 'closed', resolution: r, closed_by: S.me.id, closed_at: new Date().toISOString() }); toast(fb ? 'Feedback respondido' : 'Incidencia cerrada'); closeSheet(); route(); } catch (e) { fail(e); }
+        try { await API.updateIncident(i.id, { status: 'closed', resolution: r, closed_by: S.me.id, closed_at: new Date().toISOString() }); toast(fb ? 'Mensaje respondido' : 'Incidencia cerrada'); closeSheet(); route(); } catch (e) { fail(e); }
       };
       const ro = s.querySelector('#reopen');
       if (ro) ro.onclick = async () => { try { await API.updateIncident(i.id, { status: 'open', resolution: null, closed_by: null, closed_at: null }); toast('Reabierta'); closeSheet(); route(); } catch (e) { fail(e); } };
@@ -1463,8 +1467,8 @@
       <div class="section-title">Mis competiciones</div>
       ${mine.length ? compResultsHtml(mine, res, S.me.id) : '<div class="card muted">Todavía no estás inscrito en ninguna competición.</div>'}
       <div class="section-title">Mi historial</div>${logHtml(log, true)}
-      <div class="section-title">Mi feedback</div>
-      ${myIncs.length ? `<div class="list">${myIncs.slice(0, 10).map((i) => `<button class="slot" data-myinc="${i.id}"><span class="typebar" style="background:${PRIO[i.priority][1]}"></span><div class="grow"><b>${esc(i.title)}</b><div class="muted small">${i.status === 'open' ? 'Abierta' : 'Cerrada'} · ${fmtWhen(i.created_at)}</div></div><span class="muted">›</span></button>`).join('')}</div>` : '<div class="card muted">No has enviado feedback.</div>'}
+      <div class="section-title">Mis mensajes</div>
+      ${myIncs.length ? `<div class="list">${myIncs.slice(0, 10).map((i) => `<button class="slot" data-myinc="${i.id}"><span class="typebar" style="background:${PRIO[i.priority][1]}"></span><div class="grow"><b>${esc(i.title)}</b><div class="muted small">${i.status === 'open' ? 'Abierta' : 'Cerrada'} · ${fmtWhen(i.created_at)}</div></div><span class="muted">›</span></button>`).join('')}</div>` : '<div class="card muted">No has enviado mensajes.</div>'}
       <div class="section-title">Mi color</div>
       <div class="colors" id="colors">${COLORS.map((c) => `<button data-col="${c}" class="${c.toLowerCase() === (S.me.color || '').toLowerCase() ? 'on' : ''}" style="background:${c}"></button>`).join('')}</div>
       <div class="section-title">Cuenta</div>
@@ -1578,6 +1582,105 @@
     });
   }
 
+
+  // ---------------------------------------------------------------- AVISOS (club, admins)
+  const DUR = { normal: 'Normal', '24h': '24 h', '7d': '1 semana', '30d': '1 mes', permanent: 'Permanente' };
+  const DUR_HINT = { normal: 'Se envía una vez: el atleta lo lee y lo puede quitar.', '24h': 'Se queda marcado en rojo en su campana 24 horas.', '7d': 'Se queda marcado en rojo en su campana una semana.', '30d': 'Se queda marcado en rojo en su campana un mes.', permanent: 'Se queda marcado en rojo hasta que un admin lo cierre.' };
+  const annActive = (a) => !a.closed_at && (!a.expires_at || new Date(a.expires_at) > new Date());
+  const annState = (a) => (a.closed_at ? '<span class="badge">Cerrado</span>' : annActive(a) ? '<span class="badge accent">Activo</span>' : '<span class="badge">Caducado</span>');
+  const annUntil = (a) => (a.duration === 'permanent' ? 'Hasta que se cierre' : a.expires_at ? 'Hasta ' + fmtWhen(a.expires_at) : 'Normal (una vez)');
+  let annF = 'active';
+  async function viewAnnouncements(tabs) {
+    let list;
+    try { [list, S.profiles] = await Promise.all([API.announcements(), API.profiles()]); } catch (e) { return fail(e); }
+    const nAct = list.filter(annActive).length;
+    const shown = list.filter((a) => annF === 'all' || (annF === 'active') === annActive(a));
+    const names = (a) => { const ids = a.recipients.map((r) => r.profile_id); if (a.to_all) return `Todos los atletas (${ids.length})`; const n = ids.map((i) => (profById(i) || {}).name).filter(Boolean); return n.length > 3 ? n.slice(0, 3).join(', ') + ` y ${n.length - 3} más` : n.join(', ') || 'Nadie'; };
+    const main = shell('incidencias', `${tabs}
+      <button class="btn primary block" id="new">＋ Nuevo aviso 🔔</button>
+      <div class="toolbar" style="margin-top:12px"><div class="seg">${[['active', `Activos (${nAct})`], ['past', 'Pasados'], ['all', 'Todos']].map(([k, l]) => `<button data-f="${k}" class="${k === annF ? 'on' : ''}">${l}</button>`).join('')}</div></div>
+      <div class="list">${shown.map((a) => { const by = profById(a.created_by); const rd = a.recipients.filter((r) => r.read_at).length; return `
+        <button class="slot" data-an="${a.id}"><span class="typebar" style="background:var(--accent-text)"></span><div class="grow">
+          <div class="row" style="flex-wrap:wrap">${annState(a)}<span class="badge">⏱ ${DUR[a.duration]}</span></div>
+          <b style="display:block;margin-top:4px">🔔 ${esc(a.title)}</b>${a.body ? `<div class="muted small clamp">${esc(a.body)}</div>` : ''}
+          <div class="small" style="margin-top:3px">Para: ${esc(names(a))} · 👁 ${rd}/${a.recipients.length}</div>
+          <div class="muted small">Por ${esc(by ? by.name : '')} · ${fmtWhen(a.created_at)}</div></div><span class="muted">›</span></button>`; }).join('') || '<div class="empty-state">No hay avisos con este filtro.</div>'}</div>`);
+    on(main, '[data-sub]', 'click', (el) => (location.hash = '#/incidencias/' + el.dataset.sub));
+    on(main, '[data-f]', 'click', (el) => { annF = el.dataset.f; viewIncidents(); });
+    main.querySelector('#new').onclick = () => annEditSheet(null);
+    on(main, '[data-an]', 'click', (el) => annDetailSheet(list.find((a) => a.id === el.dataset.an)));
+  }
+  function annDetailSheet(a) {
+    const by = profById(a.created_by), cb = profById(a.closed_by), act = annActive(a);
+    const rec = a.recipients.map((r) => ({ r, p: profById(r.profile_id) })).filter((x) => x.p).sort((x, y) => x.p.name.localeCompare(y.p.name));
+    sheet(`<div class="row" style="flex-wrap:wrap">${annState(a)}<span class="badge">⏱ ${DUR[a.duration]}</span></div>
+      <h2 style="margin-top:8px">🔔 ${esc(a.title)}</h2><p class="muted small">Por ${esc(by ? by.name : '')} · ${fmtWhen(a.created_at)} · ${annUntil(a)}${a.closed_at ? `<br>Cerrado por ${esc(cb ? cb.name : '')} · ${fmtWhen(a.closed_at)}` : ''}</p>
+      ${a.body ? `<div class="workout-text" style="min-height:0">${esc(a.body)}</div>` : ''}
+      <div class="section-title">Enviado a (${rec.length})${a.to_all ? ' · todos' : ''}</div>
+      <div class="list">${rec.map(({ r, p }) => `<div class="hrow">${avatar(p)}<span class="grow">${esc(p.name)}</span><span class="small ${r.read_at ? '' : 'muted'}">${r.dismissed_at ? 'Lo ha quitado' : r.read_at ? '👁 Leído' : 'Sin leer'}</span></div>`).join('') || '<div class="card muted">Nadie.</div>'}</div>
+      ${act ? '<button class="btn block" style="margin-top:12px" id="edit">✏️ Editar o cambiar destinatarios</button><button class="btn primary block" style="margin-top:8px" id="close">Cerrar aviso</button>' : ''}
+      ${a.closed_at && (!a.expires_at || new Date(a.expires_at) > new Date()) ? '<button class="btn ghost block" style="margin-top:12px" id="reopen">Reabrir</button>' : ''}
+      <button class="btn danger block" style="margin-top:8px" id="del">Borrar aviso</button>`, (s) => {
+      const e = s.querySelector('#edit'); if (e) e.onclick = () => annEditSheet(a);
+      const c = s.querySelector('#close'); if (c) c.onclick = async () => { try { await API.closeAnnouncement(a.id, S.me.id); toast('Aviso cerrado'); route(); } catch (err) { fail(err); } };
+      const ro = s.querySelector('#reopen'); if (ro) ro.onclick = async () => { try { await API.closeAnnouncement(a.id, null); toast('Aviso reabierto'); route(); } catch (err) { fail(err); } };
+      s.querySelector('#del').onclick = async () => {
+        if (!(await confirmSheet('Borrar aviso', 'Se borra el aviso y desaparece de la campana de todos.', 'Borrar', true))) return annDetailSheet(a);
+        try { await API.deleteAnnouncement(a.id); toast('Aviso borrado'); route(); } catch (err) { fail(err); }
+      };
+    });
+  }
+  function annEditSheet(a) {
+    const list = athletes();
+    let toAll = a ? a.to_all : true, dur = a ? a.duration : 'normal';
+    const sel = new Set(a ? a.recipients.map((r) => r.profile_id) : []);
+    sheet(`<h2>${a ? 'Editar aviso' : 'Nuevo aviso 🔔'}</h2><form id="f" style="margin-top:12px">
+      <div class="field"><span class="muted small">¿Para quién?</span><div class="seg vis" id="who" style="margin-top:6px"><button type="button" data-w="1">👥 Todos</button><button type="button" data-w="0">Un atleta o atletas</button></div></div>
+      <div id="pick" class="field"><button type="button" class="btn block" id="pickbtn"></button>
+        <div class="list hidden" id="plist" style="margin-top:8px">${list.map((p) => `<label class="hrow pickrow"><input type="checkbox" value="${p.id}" ${sel.has(p.id) ? 'checked' : ''}>${avatar(p)}<span class="grow">${esc(p.name)}</span></label>`).join('') || '<div class="card muted">No hay atletas.</div>'}</div></div>
+      <label class="field"><span>Título</span><input type="text" id="title" required maxlength="120" value="${esc(a ? a.title : '')}" placeholder="p. ej. Pagar la licencia"></label>
+      <label class="field"><span>Mensaje</span><textarea id="body" style="min-height:110px" placeholder="Escribe el aviso">${esc(a ? a.body || '' : '')}</textarea></label>
+      ${a ? `<p class="muted small">Duración: <b>${DUR[a.duration]}</b> · ${annUntil(a)}</p>` : `<div class="field"><span class="muted small">Duración en la campana</span><div class="pills" id="dur" style="margin-top:6px">${Object.entries(DUR).map(([k, l]) => `<button type="button" class="chip" data-d="${k}">${l}</button>`).join('')}</div><p class="muted small" id="dhint" style="margin:6px 0 0"></p></div>`}
+      <button class="btn primary block" id="go" style="margin-top:12px">${a ? 'Guardar cambios' : 'Enviar aviso'}</button></form>`, (s) => {
+      const paint = () => {
+        s.querySelectorAll('[data-w]').forEach((b) => b.classList.toggle('on', (b.dataset.w === '1') === toAll));
+        s.querySelector('#pick').classList.toggle('hidden', toAll);
+        s.querySelector('#pickbtn').textContent = sel.size ? `✔️ ${sel.size} atleta${sel.size > 1 ? 's' : ''} elegido${sel.size > 1 ? 's' : ''} · cambiar` : 'Elegir atletas';
+        s.querySelectorAll('[data-d]').forEach((b) => b.classList.toggle('on', b.dataset.d === dur));
+        const h = s.querySelector('#dhint'); if (h) h.textContent = DUR_HINT[dur];
+      };
+      on(s, '[data-w]', 'click', (el) => { toAll = el.dataset.w === '1'; if (!toAll) s.querySelector('#plist').classList.remove('hidden'); paint(); });
+      s.querySelector('#pickbtn').onclick = () => s.querySelector('#plist').classList.toggle('hidden');
+      on(s, '#plist input', 'change', (el) => { el.checked ? sel.add(el.value) : sel.delete(el.value); paint(); });
+      on(s, '[data-d]', 'click', (el) => { dur = el.dataset.d; paint(); });
+      paint();
+      s.querySelector('#f').onsubmit = async (e) => {
+        e.preventDefault();
+        const ids = toAll ? list.map((p) => p.id) : [...sel];
+        if (!ids.length) return toast('Elige al menos un atleta', true);
+        const b = s.querySelector('#go'); b.disabled = true;
+        try {
+          await API.saveAnnouncement({ id: a && a.id, title: s.querySelector('#title').value.trim(), body: s.querySelector('#body').value.trim(), to_all: toAll, duration: dur, created_by: S.me.id }, ids);
+          toast(a ? 'Aviso guardado' : '🔔 Aviso enviado'); closeSheet(); route();
+        } catch (err) { b.disabled = false; fail(err); }
+      };
+    });
+  }
+  // Un aviso visto por el atleta (desde la campana)
+  async function annViewSheet(a) {
+    const by = profById(a.created_by), sticky = a.duration !== 'normal' && a.active;
+    try { if (!a.read_at) await API.markAnnouncements([a.id], false); } catch (e) { /* nada */ }
+    bellAt = 0; refreshBell(true);
+    sheet(`<div class="row" style="flex-wrap:wrap"><span class="badge accent">🔔 Aviso</span>${sticky ? `<span class="badge">${annUntil(a)}</span>` : ''}</div>
+      <h2 style="margin-top:8px">${esc(a.title)}</h2><p class="muted small">${esc(by ? by.name : 'Club')} · ${fmtWhen(a.created_at)}</p>
+      ${a.body ? `<div class="workout-text" style="min-height:0">${esc(a.body)}</div>` : ''}
+      ${sticky ? '<p class="muted small" style="margin-top:12px">Este aviso se queda marcado en tu campana mientras esté activo.</p>' : '<button class="btn block" style="margin-top:14px" id="dis">Quitar de mi campana</button>'}
+      <button class="btn ghost block" style="margin-top:8px" id="back">‹ Volver a los avisos</button>`, (s) => {
+      const d = s.querySelector('#dis'); if (d) d.onclick = async () => { try { await API.markAnnouncements([a.id], true); toast('Aviso quitado'); bellSheet(); } catch (e) { fail(e); } };
+      s.querySelector('#back').onclick = bellSheet;
+    });
+  }
+
   // ---------------------------------------------------------------- CAMPANA (avisos)
   // El contador de la campana se consulta como mucho cada 30 s al cambiar de pantalla
   let bellAt = 0, bellN = 0;
@@ -1590,23 +1693,28 @@
     } catch (e) { bellAt = 0; /* sin avisos: se reintenta en la siguiente pantalla */ }
   }
   async function bellSheet() {
-    let list;
-    try { list = await API.notifications(); } catch (e) { return fail(e); }
-    bellN = list.filter((n) => !n.read_at).length; bellAt = Date.now(); refreshBell();
+    let list, anns = [];
+    try { [list, anns] = await Promise.all([API.notifications(), API.myAnnouncements().catch(() => [])]); } catch (e) { return fail(e); }
+    bellN = list.filter((n) => !n.read_at).length + anns.filter((a) => a.unread).length; bellAt = Date.now(); refreshBell();
+    const annHtml = anns.map((a) => { const by = profById(a.created_by); return `
+        <button class="notif ann ${a.unread ? 'unread' : ''}" data-ann="${a.id}"><span class="ann-ic">🔔</span><div class="grow" style="text-align:left">
+          <div><b>${esc(a.title)}</b></div><div class="muted small">Aviso de ${esc(by ? by.name : 'el club')} · ${fmtWhen(a.created_at)}${a.duration !== 'normal' && a.active ? ' · 📌 activo' : ''}</div>
+          ${a.body ? `<div class="nbody">${esc(a.body)}</div>` : ''}</div>${a.unread ? '<span class="udot"></span>' : ''}</button>`; }).join('');
     const cName = (id) => { const c = S.centers.find((x) => x.id === id); return c ? c.name : ''; };
     sheet(`<div class="row"><h2 class="grow">Avisos</h2></div>
-      ${list.length ? `<div class="row" style="margin:10px 0"><button class="btn sm grow" id="readall">✓ Marcar todas como leídas</button><button class="btn sm danger grow" id="delall">Borrar todas</button></div>` : ''}
-      <div class="list">${list.map((n) => { const a = profById(n.actor_id); return `
+      ${list.length || anns.length ? `<div class="row" style="margin:10px 0"><button class="btn sm grow" id="readall">✓ Marcar todas como leídas</button><button class="btn sm danger grow" id="delall">Borrar todas</button></div>` : ''}
+      <div class="list">${annHtml}${list.map((n) => { const a = profById(n.actor_id); return `
         <button class="notif ${n.read_at ? '' : 'unread'}" data-n="${n.id}">${avatar(a)}<div class="grow" style="text-align:left">
           ${n.kind === 'compliment'
             ? `<div>💛 <b>${esc(a ? a.name : 'Alguien')}</b> te ha enviado un elogio</div><div class="muted small">${fmtWhen(n.created_at)}</div><div class="nbody cmp-body">${esc(n.body)}</div>`
             : `<div><b>${esc(a ? a.name : 'Alguien')}</b> ha comentado en <b>${esc(n.label || 'un entreno')}</b>${n.private ? ' <span class="badge warn">🔒 Solo entrenadores</span>' : ''}</div>
           <div class="muted small">${esc(cName(n.center_id))}${n.date ? ' · ' + fmtLong(n.date) : ''} · ${fmtWhen(n.created_at)}</div>
-          ${n.body ? `<div class="nbody">“${esc(n.body)}”</div>` : ''}`}</div>${n.read_at ? '' : '<span class="udot"></span>'}</button>`; }).join('') || '<div class="empty-state">No tienes avisos. 🔕</div>'}</div>`, (s) => {
+          ${n.body ? `<div class="nbody">“${esc(n.body)}”</div>` : ''}`}</div>${n.read_at ? '' : '<span class="udot"></span>'}</button>`; }).join('') || (annHtml ? '' : '<div class="empty-state">No tienes avisos. 🔕</div>')}</div>`, (s) => {
+      on(s, '[data-ann]', 'click', (el) => annViewSheet(anns.find((x) => x.id === el.dataset.ann)));
       s.closest('.sheet').classList.add('tall');
       if (s.querySelector('#readall')) s.querySelector('#readall').onclick = async () => { try { await API.markAllRead(); refreshBell(true); bellSheet(); } catch (e) { fail(e); } };
       if (s.querySelector('#delall')) s.querySelector('#delall').onclick = async () => {
-        if (!(await confirmSheet('Borrar todos los avisos', 'Se borran todos tus avisos de la campana.', 'Borrar todas', true))) return bellSheet();
+        if (!(await confirmSheet('Borrar todos los avisos', anns.some((a) => a.duration !== 'normal' && a.active) ? 'Se borran tus avisos de la campana, menos los avisos del club que siguen activos.' : 'Se borran todos tus avisos de la campana.', 'Borrar todas', true))) return bellSheet();
         try { await API.deleteAllNotifications(); refreshBell(true); toast('Avisos borrados'); } catch (e) { fail(e); }
       };
       on(s, '[data-n]', 'click', async (el) => {

@@ -315,3 +315,9 @@ input[type=date]::-webkit-date-and-time-value, input[type=time]::-webkit-date-an
 .switch input:checked + span { background: var(--accent); }
 .switch input:checked + span::before { transform: translateX(20px); }
 textarea.short { min-height: 76px; }
+/* ---- Avisos del club */
+.notif.ann { border-color: var(--accent); }
+.notif .ann-ic { width: 32px; height: 32px; flex: none; display: grid; place-items: center; border-radius: 50%; background: var(--accent); font-size: 16px; }
+.pickrow { cursor: pointer; }
+.pickrow input { width: 20px; height: 20px; flex: none; accent-color: var(--accent-text); }
+.pickrow .avatar { width: 30px; height: 30px; font-size: 12px; }
