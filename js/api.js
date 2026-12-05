@@ -21,8 +21,10 @@
     const ok = ({ data, error }) => { if (error) throw new Error(error.message); return data; };
     const rpc = async (fn, args) => ok(await sb.rpc(fn, args || {}));
 
+    // Columnas visibles de los perfiles (el email de los demás no se puede leer)
+    const PCOLS = 'id, name, color, role, active, user_id, photo_url, created_at, sex, category';
     async function profilesWithCenters(filter) {
-      let q = sb.from('profiles').select('*, profile_centers(center_id)').order('name');
+      let q = sb.from('profiles').select(PCOLS + ', profile_centers(center_id)').order('name');
       if (filter) q = filter(q);
       return ok(await q).map((p) => Object.assign(p, { centers: (p.profile_centers || []).map((c) => c.center_id) }));
     }
@@ -55,12 +57,12 @@
         if (!data.session) return null;
         const list = await profilesWithCenters((q) => q.eq('user_id', data.session.user.id).eq('active', true));
         if (!list[0]) { await sb.auth.signOut(); return null; }
-        return list[0];
+        return Object.assign(list[0], { email: data.session.user.email });
       },
       async centers() { return ok(await sb.from('centers').select('*').order('sort')); },
       profiles: () => profilesWithCenters(),
       async createProfile(p) {
-        const row = ok(await sb.from('profiles').insert({ name: p.name, color: p.color, role: p.role }).select().single());
+        const row = ok(await sb.from('profiles').insert({ name: p.name, color: p.color, role: p.role }).select(PCOLS).single());
         await this.setProfileCenters(row.id, p.centers);
         return row;
       },
@@ -214,6 +216,10 @@
         return sb.storage.from('avatares').getPublicUrl(path).data.publicUrl;
       },
       updateMyName: (name) => rpc('update_my_name', { p_name: name }),
+      async deleteAvatar(url) {
+        const m = /\/avatares\/(.+)$/.exec(url || '');
+        if (m) await sb.storage.from('avatares').remove([decodeURIComponent(m[1])]);
+      },
     };
   }
 
@@ -477,6 +483,7 @@
       async markRead(id) { const n = db.notifications.find((x) => x.id === id && x.profile_id === session); if (n) n.read_at = nowIso(); save(); },
       async deleteAllNotifications() { db.notifications = db.notifications.filter((n) => n.profile_id !== session); save(); },
       uploadAvatar: (pid, blob) => new Promise((r) => { const fr = new FileReader(); fr.onload = () => r(fr.result); fr.readAsDataURL(blob); }),
+      deleteAvatar: async () => {},
       async updateMyName(name) { const n = (name || '').trim(); if (!n || n.length > 40) throw new Error('El nombre debe tener entre 1 y 40 caracteres'); me().name = n; save(); },
       resetDemo() { localStorage.removeItem(KEY); setSession(null); },
     };

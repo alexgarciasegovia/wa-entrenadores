@@ -92,7 +92,7 @@
     } catch (e) { fail(e); renderLogin(); }
   }
 
-  async function logout() { await API.signOut(); S.me = null; document.body.className = ''; location.hash = ''; closeSheet(); renderLogin(); }
+  async function logout() { await API.signOut(); S.me = null; bellAt = 0; bellN = 0; allTypes = {}; document.body.className = ''; location.hash = ''; closeSheet(); renderLogin(); }
 
   // ---------------------------------------------------------------- LOGIN
   async function renderLogin() {
@@ -704,7 +704,7 @@
         on(s, '[data-col]', 'click', (el) => { color = el.dataset.col; s.querySelectorAll('[data-col]').forEach((b) => b.classList.toggle('on', b === el)); });
         s.querySelector('#f').onsubmit = async (e) => {
           e.preventDefault();
-          try { await API.saveClassType({ id: t && t.id, center_id: S.center, name: s.querySelector('#name').value.trim(), color, active: t ? s.querySelector('#active').checked : true }); closeSheet(); toast('Guardado'); adminTypes(tabs); } catch (err) { fail(err); }
+          try { await API.saveClassType({ id: t && t.id, center_id: S.center, name: s.querySelector('#name').value.trim(), color, active: t ? s.querySelector('#active').checked : true }); allTypes = {}; closeSheet(); toast('Guardado'); adminTypes(tabs); } catch (err) { fail(err); }
         };
       });
     };
@@ -1465,15 +1465,20 @@
   }
 
   // ---------------------------------------------------------------- CAMPANA (avisos)
-  async function refreshBell() {
+  // El contador de la campana se consulta como mucho cada 30 s al cambiar de pantalla
+  let bellAt = 0, bellN = 0;
+  async function refreshBell(force) {
+    const paint = () => { const b = document.getElementById('belln'); if (b) { b.textContent = bellN > 99 ? '99+' : bellN; b.classList.toggle('hidden', !bellN); } };
+    if (!force && Date.now() - bellAt < 30000) return paint();
+    bellAt = Date.now();
     try {
-      const n = await API.unreadCount(); const b = document.getElementById('belln');
-      if (b) { b.textContent = n > 99 ? '99+' : n; b.classList.toggle('hidden', !n); }
-    } catch (e) { /* sin avisos */ }
+      bellN = await API.unreadCount(); paint();
+    } catch (e) { bellAt = 0; /* sin avisos: se reintenta en la siguiente pantalla */ }
   }
   async function bellSheet() {
     let list;
     try { list = await API.notifications(); } catch (e) { return fail(e); }
+    bellN = list.filter((n) => !n.read_at).length; bellAt = Date.now(); refreshBell();
     const cName = (id) => { const c = S.centers.find((x) => x.id === id); return c ? c.name : ''; };
     sheet(`<div class="row"><h2 class="grow">Avisos</h2></div>
       ${list.length ? `<div class="row" style="margin:10px 0"><button class="btn sm grow" id="readall">✓ Marcar todas como leídas</button><button class="btn sm danger grow" id="delall">Borrar todas</button></div>` : ''}
@@ -1482,20 +1487,20 @@
           <div><b>${esc(a ? a.name : 'Alguien')}</b> ha comentado en <b>${esc(n.label || 'un entreno')}</b>${n.private ? ' <span class="badge warn">🔒 Solo entrenadores</span>' : ''}</div>
           <div class="muted small">${esc(cName(n.center_id))}${n.date ? ' · ' + fmtLong(n.date) : ''} · ${fmtWhen(n.created_at)}</div>
           ${n.body ? `<div class="nbody">“${esc(n.body)}”</div>` : ''}</div>${n.read_at ? '' : '<span class="udot"></span>'}</button>`; }).join('') || '<div class="empty-state">No tienes avisos. 🔕</div>'}</div>`, (s) => {
-      if (s.querySelector('#readall')) s.querySelector('#readall').onclick = async () => { try { await API.markAllRead(); refreshBell(); bellSheet(); } catch (e) { fail(e); } };
+      if (s.querySelector('#readall')) s.querySelector('#readall').onclick = async () => { try { await API.markAllRead(); refreshBell(true); bellSheet(); } catch (e) { fail(e); } };
       if (s.querySelector('#delall')) s.querySelector('#delall').onclick = async () => {
         if (!(await confirmSheet('Borrar todos los avisos', 'Se borran todos tus avisos de la campana.', 'Borrar todas', true))) return bellSheet();
-        try { await API.deleteAllNotifications(); refreshBell(); toast('Avisos borrados'); } catch (e) { fail(e); }
+        try { await API.deleteAllNotifications(); refreshBell(true); toast('Avisos borrados'); } catch (e) { fail(e); }
       };
       on(s, '[data-n]', 'click', async (el) => {
         const n = list.find((x) => x.id === el.dataset.n);
-        try { if (!n.read_at) await API.markRead(n.id); } catch (e) { /* nada */ }
+        try { if (!n.read_at) { await API.markRead(n.id); bellAt = 0; } } catch (e) { /* nada */ }
         closeSheet(); goToNotification(n);
       });
     });
   }
   async function goToNotification(n) {
-    if (!n.center_id || !n.date) return refreshBell();
+    if (!n.center_id || !n.date) return refreshBell(true);
     if (!myCenters().some((c) => c.id === n.center_id)) return toast('No tienes acceso a ese sector', true);
     S.date = n.date;
     if (n.center_id === 'club') {
@@ -1509,7 +1514,7 @@
       sessionStorage.setItem('wa_center_chosen', '1'); history.replaceState(null, '', '#/clases');
       await enterCenter(n.center_id);
       await new Promise((r) => setTimeout(r, 300));
-    } else refreshBell();
+    } else refreshBell(true);
     openWorkout(n.date, n.ref);
   }
 
@@ -1544,7 +1549,11 @@
         const b = s.querySelector('#save'); b.disabled = true; b.textContent = 'Guardando…';
         try {
           if (blob) photo = await API.uploadAvatar(S.me.id, blob);
-          if (photo !== (S.me.photo_url || null)) await API.updateMyProfile({ color: S.me.color, photo_url: photo });
+          const old = S.me.photo_url || null;
+          if (photo !== old) {
+            await API.updateMyProfile({ color: S.me.color, photo_url: photo });
+            if (old) API.deleteAvatar(old).catch(() => {}); // la foto anterior ya no se usa
+          }
           if (name !== S.me.name) await API.updateMyName(name);
           Object.assign(S.me, { name, photo_url: photo }); const p = profById(S.me.id); if (p) Object.assign(p, { name, photo_url: photo });
           toast('Perfil actualizado'); closeSheet(); route();
