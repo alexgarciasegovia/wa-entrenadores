@@ -208,6 +208,20 @@
       async markAllRead() { ok(await sb.from('notifications').update({ read_at: new Date().toISOString() }).is('read_at', null)); },
       async markRead(id) { ok(await sb.from('notifications').update({ read_at: new Date().toISOString() }).eq('id', id)); },
       async deleteAllNotifications() { ok(await sb.from('notifications').delete().not('id', 'is', null)); },
+      // ----- elogios
+      async complimentsEnabled() { const r = ok(await sb.from('app_settings').select('compliments_enabled').eq('id', 1).maybeSingle()); return r ? r.compliments_enabled : false; },
+      async setComplimentsEnabled(on) { ok(await sb.from('app_settings').update({ compliments_enabled: !!on }).eq('id', 1)); },
+      async compliments() { return ok(await sb.from('compliments').select('*').order('sort').order('created_at')); },
+      async saveCompliment(c) {
+        const row = { text: c.text.trim(), text_f: (c.text_f || '').trim() || null, sort: c.sort || 0 };
+        if (c.id) ok(await sb.from('compliments').update(row).eq('id', c.id)); else ok(await sb.from('compliments').insert(row));
+      },
+      async deleteCompliment(id) { ok(await sb.from('compliments').delete().eq('id', id)); },
+      async mySentToday() {
+        const since = new Date(Date.now() - 24 * 3600e3).toISOString();
+        return ok(await sb.from('compliment_sends').select('to_id').gt('created_at', since)).map((r) => r.to_id);
+      },
+      sendCompliment: (to, id) => rpc('send_compliment', { p_to: to, p_compliment: id }),
       // ----- foto y nombre
       async uploadAvatar(profileId, blob) {
         const path = `${profileId}/${Date.now()}.jpg`;
@@ -243,6 +257,12 @@
     const canSee = (c) => hasCenter(c) || (c === 'wla' && hasCenter('club'));
     const nowIso = () => new Date().toISOString();
     const notifyAdmins = (n) => { db.notifications = db.notifications || []; db.profiles.filter((p) => p.role === 'admin' && p.active && p.id !== n.actor_id).forEach((p) => db.notifications.push(Object.assign({ id: uid(), profile_id: p.id, kind: 'comment', private: false, created_at: nowIso(), read_at: null }, n))); };
+    const compData = () => {
+      if (!db.comp) db.comp = { enabled: true, sends: [], list: [
+        { id: uid(), text: 'Estás más fuerte que la radio de un sordo.', text_f: null, sort: 1, created_at: nowIso() },
+        { id: uid(), text: '¡Qué bonito lo haces, amigo!', text_f: '¡Qué bonito lo haces, amiga!', sort: 2, created_at: nowIso() }] };
+      return db.comp;
+    };
     const wait = (x) => new Promise((r) => setTimeout(() => r(clone(x)), 60));
 
     function seed() {
@@ -482,6 +502,34 @@
       async markAllRead() { db.notifications.forEach((n) => { if (n.profile_id === session && !n.read_at) n.read_at = nowIso(); }); save(); },
       async markRead(id) { const n = db.notifications.find((x) => x.id === id && x.profile_id === session); if (n) n.read_at = nowIso(); save(); },
       async deleteAllNotifications() { db.notifications = db.notifications.filter((n) => n.profile_id !== session); save(); },
+      // ----- elogios
+      complimentsEnabled: async () => compData().enabled,
+      async setComplimentsEnabled(on) { needAdmin(); compData().enabled = !!on; save(); },
+      compliments: () => wait(compData().list.slice().sort((a, b) => a.sort - b.sort)),
+      async saveCompliment(c) {
+        needAdmin(); const d = compData();
+        const row = { text: c.text.trim(), text_f: (c.text_f || '').trim() || null, sort: c.sort || 0 };
+        if (!row.text) throw new Error('Escribe el elogio');
+        if (c.id) Object.assign(d.list.find((x) => x.id === c.id), row);
+        else d.list.push(Object.assign({ id: uid(), created_at: nowIso() }, row));
+        save();
+      },
+      async deleteCompliment(id) { needAdmin(); const d = compData(); d.list = d.list.filter((x) => x.id !== id); save(); },
+      mySentToday: async () => compData().sends.filter((x) => x.from_id === session && Date.now() - new Date(x.created_at) < 24 * 3600e3).map((x) => x.to_id),
+      async sendCompliment(to, id) {
+        const d = compData(); const m = me();
+        const clubAth = (p) => p && p.active && p.role !== 'admin' && (p.role === 'athlete' || (p.centers || []).includes('club'));
+        if (!d.enabled) throw new Error('Los elogios están desactivados');
+        if (!(isAdmin() || clubAth(m))) throw new Error('Solo atletas del club y admins');
+        const t = db.profiles.find((p) => p.id === to);
+        if (to === session || !clubAth(t)) throw new Error('No se puede enviar a esta persona');
+        if (d.sends.some((x) => x.from_id === session && x.to_id === to && Date.now() - new Date(x.created_at) < 24 * 3600e3)) throw new Error('Solo puedes enviar un elogio cada 24 h a cada atleta');
+        const c = d.list.find((x) => x.id === id); if (!c) throw new Error('Ese elogio ya no existe');
+        const msg = t.sex === 'F' && (c.text_f || '').trim() ? c.text_f : c.text;
+        d.sends.push({ from_id: session, to_id: to, text: msg, created_at: nowIso() });
+        db.notifications.push({ id: uid(), profile_id: to, kind: 'compliment', actor_id: session, label: 'Elogio', body: msg, center_id: 'club', private: false, created_at: nowIso(), read_at: null });
+        save();
+      },
       uploadAvatar: (pid, blob) => new Promise((r) => { const fr = new FileReader(); fr.onload = () => r(fr.result); fr.readAsDataURL(blob); }),
       deleteAvatar: async () => {},
       async updateMyName(name) { const n = (name || '').trim(); if (!n || n.length > 40) throw new Error('El nombre debe tener entre 1 y 40 caracteres'); me().name = n; save(); },

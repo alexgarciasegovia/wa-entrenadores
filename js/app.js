@@ -590,11 +590,14 @@
   // ---------------------------------------------------------------- GESTIÓN (admins)
   async function viewAdmin() {
     const club = S.center === 'club';
-    const sub = club ? 'equipo' : location.hash.split('/')[2] || 'horas';
-    const tabs = `<div class="toolbar"><div class="seg scroll">${(club ? [['equipo', 'Equipo']] : [['horas', 'Horas'], ['equipo', 'Equipo'], ['tipos', 'Tipos'], ['horario', 'Horario base']]).map(([k, l]) => `<button data-sub="${k}" class="${k === sub ? 'on' : ''}">${l}</button>`).join('')}</div></div>`;
+    let sub = location.hash.split('/')[2] || (club ? 'equipo' : 'horas');
+    if (club && sub !== 'elogios') sub = 'equipo';
+    if (!club && sub === 'elogios') sub = 'horas';
+    const tabs = `<div class="toolbar"><div class="seg scroll">${(club ? [['equipo', 'Equipo'], ['elogios', 'Elogios']] : [['horas', 'Horas'], ['equipo', 'Equipo'], ['tipos', 'Tipos'], ['horario', 'Horario base']]).map(([k, l]) => `<button data-sub="${k}" class="${k === sub ? 'on' : ''}">${l}</button>`).join('')}</div></div>`;
     if (sub === 'horas') return adminHours(tabs);
     if (sub === 'tipos') return adminTypes(tabs);
     if (sub === 'horario') return adminTemplate(tabs);
+    if (sub === 'elogios') return adminCompliments(tabs);
     return adminTeam(tabs);
   }
   const bindSub = (main) => on(main, '[data-sub]', 'click', (el) => (location.hash = '#/gestion/' + el.dataset.sub));
@@ -1322,29 +1325,31 @@
     const group = (sex, title) => { const l = list.filter((p) => (p.sex || '') === sex); return l.length ? `<div class="section-title">${title} (${l.length})</div><div class="list">${l.map((p) => { const st = stOf(p.id); return `
       <button class="slot" data-a="${p.id}">${avatar(p)}<div class="grow"><b>${esc(p.name)}</b><div class="muted small">${sexLabel(p.sex) || 'Sin datos'}${p.category ? ' · ' + catLabel(p.category) : ''}</div>
         ${isAdmin() ? `<div class="small" style="margin-top:2px">${st ? `⚖️ ${kg(st.bodyweight)} · Arr ${kg(st.snatch_rm)} · 2T ${kg(st.cj_rm)}` : '<span class="muted">Sin ficha</span>'}</div>` : ''}</div>
-        ${isAdmin() && total(st) ? `<div class="totbox"><small>Total</small><b>${String(total(st)).replace('.', ',')}</b></div>` : ''}${isAdmin() ? '<span class="muted">›</span>' : ''}</button>`; }).join('')}</div>` : ''; };
+        ${isAdmin() && total(st) ? `<div class="totbox"><small>Total</small><b>${String(total(st)).replace('.', ',')}</b></div>` : ''}<span class="muted">›</span></button>`; }).join('')}</div>` : ''; };
     const main = shell('equipo', `<p class="muted small">Atletas del club de competición${isAdmin() ? '. Los pesos y RMs solo los veis los admins y cada atleta.' : '.'}</p>
       ${group('F', 'Femenino')}${group('M', 'Masculino')}${group('', 'Sin datos todavía')}
       ${!list.length ? '<div class="empty-state">Todavía no hay atletas.</div>' : ''}`);
-    if (isAdmin()) on(main, '[data-a]', 'click', (el) => athleteSheet(profById(el.dataset.a)));
+    on(main, '[data-a]', 'click', (el) => { const p = profById(el.dataset.a); if (isAdmin()) athleteSheet(p); else if (p.id === S.me.id) location.hash = '#/perfil'; else teammateSheet(p); });
   }
 
   async function athleteSheet(p) {
     let st, log, res, comps;
     try { [[st], log, res, comps] = await Promise.all([API.athleteStats(p.id), API.athleteLog(p.id), API.results(p.id), API.competitions()]); } catch (e) { return fail(e); }
     const mine = comps.filter((c) => c.athletes.includes(p.id));
-    sheet(`${athHead(p)}
+    const pill = await complimentPill(p);
+    sheet(`${athHead(p, '', pill)}
       ${statsCard(st)}
       <button class="btn block" style="margin-top:10px" id="edit">✏️ Editar ficha</button>
       <div class="section-title">Competiciones</div>${compResultsHtml(mine, res, p.id)}
       <div class="section-title">Historial</div>${logHtml(log, true)}`, (s) => {
+      bindPill(s, p, () => athleteSheet(profById(p.id) || p));
       s.querySelector('#edit').onclick = () => fichaSheet(p, st, false, () => athleteSheet(profById(p.id) || p));
       bindLog(s, () => athleteSheet(p));
       on(s, '[data-res]', 'click', (el) => resultSheet(mine.find((c) => c.id === el.dataset.res), res.find((r) => r.competition_id === el.dataset.res), () => athleteSheet(p), p.id));
     });
   }
 
-  const athHead = (p, extra) => `<div class="ath-head">${avatar(p, 'xl')}<h2>${esc(p.name)}</h2><div class="muted">${sexLabel(p.sex) || 'Sin sexo'} · ${catLabel(p.category)}</div>${extra || ''}</div>`;
+  const athHead = (p, extra, pill) => `<div class="ath-head"><div class="ph">${avatar(p, 'xl')}${pill || ''}</div><h2>${esc(p.name)}</h2><div class="muted">${sexLabel(p.sex) || 'Sin sexo'} · ${catLabel(p.category)}</div>${extra || ''}</div>`;
   const statsCard = (st) => `<div class="stats">
       <div><small>RM arrancada</small><b>${kg(st && st.snatch_rm)}</b></div>
       <div><small>RM dos tiempos</small><b>${kg(st && st.cj_rm)}</b></div>
@@ -1464,6 +1469,98 @@
     if (main.querySelector('#resetdemo')) main.querySelector('#resetdemo').onclick = () => { API.resetDemo(); location.hash = ''; location.reload(); };
   }
 
+
+  // ---------------------------------------------------------------- ELOGIOS
+  // Perfil de un compañero (sin datos privados) para los atletas
+  async function teammateSheet(p) {
+    const pill = await complimentPill(p);
+    sheet(`${athHead(p, '', pill)}<p class="muted small" style="text-align:center;margin-top:10px">Atleta del club de competición.</p>`, (s) => bindPill(s, p, () => teammateSheet(p)));
+  }
+  const complimentFor = (c, p) => (p && p.sex === 'F' && (c.text_f || '').trim() ? c.text_f : c.text);
+  // Devuelve la pastilla "Dile algo bonito" si se puede enviar un elogio a esta persona
+  async function complimentPill(p) {
+    if (!p || p.id === S.me.id || !isClubAthlete(p) || !(isAdmin() || isClubAthlete(S.me))) return '';
+    try {
+      const [on, list, sent] = await Promise.all([API.complimentsEnabled(), API.compliments(), API.mySentToday()]);
+      if (!on || !list.length || sent.includes(p.id)) return '';
+      complimentPill.list = list;
+      return '<button type="button" class="pill-say" id="say">💬 Dile algo bonito</button>';
+    } catch (e) { return ''; }
+  }
+  function bindPill(root, p, after) {
+    const b = root.querySelector('#say');
+    if (b) b.onclick = () => complimentDialog(p, complimentPill.list || [], after);
+  }
+  function complimentDialog(p, list, after) {
+    const d = document.createElement('div');
+    d.className = 'modal-ov';
+    d.innerHTML = `<div class="modal" role="dialog" aria-modal="true">
+      <div class="row"><h2 class="grow">Elogio para ${esc(p.name)}</h2><button class="sheet-x" type="button" aria-label="Cerrar">✕</button></div>
+      <div class="cmp-list">${list.map((c) => `<button type="button" class="cmp" data-c="${c.id}">${esc(complimentFor(c, p))}</button>`).join('')}</div>
+      <button class="btn primary block" id="send" disabled>Enviar</button>
+      <p class="muted small" style="text-align:center;margin:8px 0 0">Solo puedes enviar un elogio cada 24 h</p></div>`;
+    document.body.appendChild(d);
+    const close = () => d.remove();
+    d.addEventListener('click', (e) => { if (e.target === d) close(); });
+    d.querySelector('.sheet-x').onclick = close;
+    let pick = null;
+    on(d, '[data-c]', 'click', (el) => { pick = el.dataset.c; d.querySelectorAll('.cmp').forEach((x) => x.classList.toggle('on', x === el)); d.querySelector('#send').disabled = false; });
+    d.querySelector('#send').onclick = async (e) => {
+      e.target.disabled = true;
+      try { await API.sendCompliment(p.id, pick); close(); toast('💛 Elogio enviado a ' + p.name); after(); } catch (err) { e.target.disabled = false; fail(err); }
+    };
+  }
+
+  // Gestión > Elogios (admins)
+  async function adminCompliments(tabs) {
+    let on_, list;
+    try { [on_, list] = await Promise.all([API.complimentsEnabled(), API.compliments()]); } catch (e) { return fail(e); }
+    const main = shell('gestion', `${tabs}
+      <div class="card row"><div class="grow"><b>Elogios entre atletas</b><div class="muted small">${on_ ? 'Activados: los atletas pueden enviarse elogios.' : 'Desactivados: nadie ve el botón «Dile algo bonito».'}</div></div>
+        <label class="switch"><input type="checkbox" id="onoff" ${on_ ? 'checked' : ''}><span></span></label></div>
+      <button class="btn primary block" id="new" style="margin-top:12px">＋ Nuevo elogio</button>
+      <div class="section-title">Elogios (${list.length})</div>
+      <div class="list">${list.map((c) => `<button class="slot" data-cm="${c.id}"><div class="grow" style="text-align:left">${(c.text_f || '').trim()
+        ? `<div>👦 ${esc(c.text)}</div><div style="margin-top:4px">👧 ${esc(c.text_f)}</div>`
+        : `<div>${esc(c.text)}</div><div class="muted small">Mixto</div>`}</div><span class="muted">›</span></button>`).join('') || '<div class="card muted">No hay elogios. Crea el primero.</div>'}</div>`);
+    bindSub(main);
+    main.querySelector('#onoff').onchange = async (e) => { try { await API.setComplimentsEnabled(e.target.checked); toast(e.target.checked ? 'Elogios activados' : 'Elogios desactivados'); route(); } catch (err) { fail(err); route(); } };
+    main.querySelector('#new').onclick = () => complimentEditSheet(null, list);
+    on(main, '[data-cm]', 'click', (el) => complimentEditSheet(list.find((c) => c.id === el.dataset.cm), list));
+  }
+  function complimentEditSheet(c, list) {
+    const v = c ? Object.assign({}, c) : { text: '', text_f: '', sort: list.reduce((m, x) => Math.max(m, x.sort || 0), 0) + 1 };
+    let mixed = !(v.text_f || '').trim();
+    sheet(`<h2>${c ? 'Editar elogio' : 'Nuevo elogio'}</h2>
+      <form id="f" style="margin-top:12px">
+        <div class="seg vis" style="margin-bottom:12px"><button type="button" data-mx="1">Mixto</button><button type="button" data-mx="0">Chico / chica</button></div>
+        <label class="field"><span id="l1">Elogio</span><textarea id="t1" class="short" rows="2" maxlength="200" required>${esc(v.text)}</textarea></label>
+        <label class="field" id="ff"><span>Para chica</span><textarea id="t2" class="short" rows="2" maxlength="200">${esc(v.text_f || '')}</textarea></label>
+        <p class="muted small" id="hint"></p>
+        <button class="btn primary block">${c ? 'Guardar' : 'Crear elogio'}</button>
+        ${c ? '<button type="button" class="btn danger block" id="del" style="margin-top:8px">Borrar elogio</button>' : ''}
+      </form>`, (s) => {
+      const paint = () => {
+        s.querySelectorAll('[data-mx]').forEach((b) => b.classList.toggle('on', (b.dataset.mx === '1') === mixed));
+        s.querySelector('#ff').classList.toggle('hidden', mixed); s.querySelector('#t2').required = !mixed;
+        s.querySelector('#l1').textContent = mixed ? 'Elogio' : 'Para chico';
+        s.querySelector('#hint').textContent = mixed ? 'La misma frase para todos.' : 'Cada atleta recibe la frase según su sexo (si no lo tiene puesto, la de chico).';
+      };
+      on(s, '[data-mx]', 'click', (el) => { mixed = el.dataset.mx === '1'; paint(); });
+      paint();
+      s.querySelector('#f').onsubmit = async (e) => {
+        e.preventDefault();
+        const text = s.querySelector('#t1').value.trim(), tf = mixed ? '' : s.querySelector('#t2').value.trim();
+        if (!text) return toast('Escribe el elogio', true);
+        try { await API.saveCompliment({ id: c && c.id, text, text_f: tf, sort: v.sort }); closeSheet(); toast('Elogio guardado'); route(); } catch (err) { fail(err); }
+      };
+      if (c) s.querySelector('#del').onclick = async () => {
+        if (!(await confirmSheet('Borrar elogio', 'Este elogio deja de salir para enviar. Los que ya se enviaron siguen en las campanas.', 'Borrar', true))) return complimentEditSheet(c, list);
+        try { await API.deleteCompliment(c.id); toast('Elogio borrado'); route(); } catch (err) { fail(err); }
+      };
+    });
+  }
+
   // ---------------------------------------------------------------- CAMPANA (avisos)
   // El contador de la campana se consulta como mucho cada 30 s al cambiar de pantalla
   let bellAt = 0, bellN = 0;
@@ -1484,9 +1581,12 @@
       ${list.length ? `<div class="row" style="margin:10px 0"><button class="btn sm grow" id="readall">✓ Marcar todas como leídas</button><button class="btn sm danger grow" id="delall">Borrar todas</button></div>` : ''}
       <div class="list">${list.map((n) => { const a = profById(n.actor_id); return `
         <button class="notif ${n.read_at ? '' : 'unread'}" data-n="${n.id}">${avatar(a)}<div class="grow" style="text-align:left">
-          <div><b>${esc(a ? a.name : 'Alguien')}</b> ha comentado en <b>${esc(n.label || 'un entreno')}</b>${n.private ? ' <span class="badge warn">🔒 Solo entrenadores</span>' : ''}</div>
+          ${n.kind === 'compliment'
+            ? `<div>💛 <b>${esc(a ? a.name : 'Alguien')}</b> te ha enviado un elogio</div><div class="muted small">${fmtWhen(n.created_at)}</div><div class="nbody cmp-body">${esc(n.body)}</div>`
+            : `<div><b>${esc(a ? a.name : 'Alguien')}</b> ha comentado en <b>${esc(n.label || 'un entreno')}</b>${n.private ? ' <span class="badge warn">🔒 Solo entrenadores</span>' : ''}</div>
           <div class="muted small">${esc(cName(n.center_id))}${n.date ? ' · ' + fmtLong(n.date) : ''} · ${fmtWhen(n.created_at)}</div>
-          ${n.body ? `<div class="nbody">“${esc(n.body)}”</div>` : ''}</div>${n.read_at ? '' : '<span class="udot"></span>'}</button>`; }).join('') || '<div class="empty-state">No tienes avisos. 🔕</div>'}</div>`, (s) => {
+          ${n.body ? `<div class="nbody">“${esc(n.body)}”</div>` : ''}`}</div>${n.read_at ? '' : '<span class="udot"></span>'}</button>`; }).join('') || '<div class="empty-state">No tienes avisos. 🔕</div>'}</div>`, (s) => {
+      s.closest('.sheet').classList.add('tall');
       if (s.querySelector('#readall')) s.querySelector('#readall').onclick = async () => { try { await API.markAllRead(); refreshBell(true); bellSheet(); } catch (e) { fail(e); } };
       if (s.querySelector('#delall')) s.querySelector('#delall').onclick = async () => {
         if (!(await confirmSheet('Borrar todos los avisos', 'Se borran todos tus avisos de la campana.', 'Borrar todas', true))) return bellSheet();
