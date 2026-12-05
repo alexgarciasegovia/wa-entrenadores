@@ -1396,6 +1396,7 @@
   }
 
   // ---------------------------------------------------------------- EQUIPO (club)
+  let teamF = { sex: 'all', cat: 'all' }; // filtros de Equipo (no se guardan)
   async function viewTeam() {
     let coachInfo = [];
     [S.profiles, coachInfo] = await Promise.all([API.profiles(), API.coachProfiles().catch(() => [])]);
@@ -1406,13 +1407,21 @@
       <button class="slot" data-co="${p.id}">${avatar(p)}<div class="grow"><b>${esc(p.name)}</b> <span class="badge accent">Entrenador</span><div class="muted small">${esc(ci(p.id).specialty || 'Club de competición')}</div></div><span class="muted">›</span></button>`).join('')}</div>` : '';
     const stats = isAdmin() ? await API.athleteStats() : [];
     const stOf = (id) => stats.find((x) => x.profile_id === id);
-    const group = (sex, title) => { const l = list.filter((p) => (p.sex || '') === sex); return l.length ? `<div class="section-title">${title} (${l.length})</div><div class="list">${l.map((p) => { const st = stOf(p.id); return `
+    const catIdx = (p) => { const i = (CATS[p.sex] || []).indexOf(p.category); return i < 0 ? 99 : i; };
+    const filtered = list.filter((p) => (teamF.sex === 'all' || p.sex === teamF.sex) && (teamF.cat === 'all' || p.category === teamF.cat))
+      .sort((a, b) => catIdx(a) - catIdx(b) || a.name.localeCompare(b.name));
+    const anyF = teamF.sex !== 'all' || teamF.cat !== 'all';
+    const filters = list.length ? `<div class="seg vis" id="tsex" style="margin-top:4px">${[['all', 'Todos'], ['M', 'Masculino'], ['F', 'Femenino']].map(([k, l]) => `<button data-sx="${k}" class="${teamF.sex === k ? 'on' : ''}">${l}</button>`).join('')}</div>
+      ${teamF.sex !== 'all' ? `<div class="pills" id="tcat" style="margin-top:8px">${[['all', 'Todas']].concat(CATS[teamF.sex].map((c) => [c, catLabel(c)])).map(([k, l]) => `<button class="chip ${teamF.cat === k ? 'on' : ''}" data-ct="${k}">${l}</button>`).join('')}</div>` : '<p class="muted small" style="margin:6px 0 0">Elige Masculino o Femenino para filtrar por categoría.</p>'}` : '';
+    const group = (sex, title) => { const l = filtered.filter((p) => (p.sex || '') === sex); return l.length ? `<div class="section-title">${title} (${l.length})</div><div class="list">${l.map((p) => { const st = stOf(p.id); return `
       <button class="slot" data-a="${p.id}">${avatar(p)}<div class="grow"><b>${esc(p.name)}</b><div class="muted small">${sexLabel(p.sex) || 'Sin datos'}${p.category ? ' · ' + catLabel(p.category) : ''}</div>
         ${isAdmin() ? `<div class="small" style="margin-top:2px">${st ? `⚖️ ${kg(st.bodyweight)} · Arr ${kg(st.snatch_rm)} · 2T ${kg(st.cj_rm)}` : '<span class="muted">Sin ficha</span>'}</div>` : ''}</div>
         ${isAdmin() && total(st) ? `<div class="totbox"><small>Total</small><b>${String(total(st)).replace('.', ',')}</b></div>` : ''}<span class="muted">›</span></button>`; }).join('')}</div>` : ''; };
     const main = shell('equipo', `<p class="muted small">Entrenadores y atletas del club de competición${isAdmin() ? '. Los pesos y RMs solo los veis los admins y cada atleta.' : '.'}</p>
-      ${coachSec}${group('F', 'Femenino')}${group('M', 'Masculino')}${group('', 'Sin datos todavía')}
-      ${!list.length ? '<div class="empty-state">Todavía no hay atletas.</div>' : ''}`);
+      ${anyF ? '' : coachSec}${filters}${group('F', 'Femenino')}${group('M', 'Masculino')}${group('', 'Sin datos todavía')}
+      ${!list.length ? '<div class="empty-state">Todavía no hay atletas.</div>' : !filtered.length ? '<div class="empty-state">Ningún atleta con este filtro.</div>' : ''}`);
+    on(main, '[data-sx]', 'click', (el) => { teamF = { sex: el.dataset.sx, cat: 'all' }; viewTeam(); });
+    on(main, '[data-ct]', 'click', (el) => { teamF.cat = el.dataset.ct; viewTeam(); });
     on(main, '[data-co]', 'click', (el) => { const p = profById(el.dataset.co); if (p.id === S.me.id) location.hash = '#/perfil'; else coachSheet(p, ci(p.id)); });
     on(main, '[data-a]', 'click', (el) => { const p = profById(el.dataset.a); if (isAdmin()) athleteSheet(p); else if (p.id === S.me.id) location.hash = '#/perfil'; else teammateSheet(p); });
   }
