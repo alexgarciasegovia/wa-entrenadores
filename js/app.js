@@ -862,8 +862,8 @@
         <button class="slot inc ${i.status}" data-i="${i.id}"><span class="typebar" style="background:${PRIO[i.priority][1]}"></span>
           <div class="grow"><div class="row" style="flex-wrap:wrap">${prioTag(i.priority)}${incTags(i)}${i.status === 'closed' ? '<span class="badge">Cerrada</span>' : ''}${i.photo_path ? '<span class="muted small">📷</span>' : ''}</div>
           <b style="display:block;margin-top:4px">${esc(i.title)}</b>${i.description ? `<div class="muted small clamp">${esc(i.description)}</div>` : ''}
-          <div class="muted small">${esc(a ? a.name : '')} · ${fmtWhen(i.created_at)}</div></div><span class="muted">›</span></button>`; }).join('') || `<div class="empty-state">${fb ? (mineOnly ? 'No has enviado mensajes con este filtro.' : 'No hay mensajes con este filtro.') : 'No hay incidencias con este filtro. 🎉'}</div>`}</div>`);
-    main.querySelector('#new').onclick = newIncidentSheet;
+          <div class="muted small">${esc(a ? a.name : '')} · ${fmtWhen(i.created_at)}${i.edited_at ? ' · <i>Editado</i>' : ''}</div></div><span class="muted">›</span></button>`; }).join('') || `<div class="empty-state">${fb ? (mineOnly ? 'No has enviado mensajes con este filtro.' : 'No hay mensajes con este filtro.') : 'No hay incidencias con este filtro. 🎉'}</div>`}</div>`);
+    main.querySelector('#new').onclick = () => newIncidentSheet();
     on(main, '[data-sub]', 'click', (el) => (location.hash = '#/incidencias/' + el.dataset.sub));
     on(main, '[data-m]', 'click', (el) => { incMine = el.dataset.m === '1'; viewIncidents(); });
     on(main, '[data-s]', 'click', (el) => { S.view.incStatus = el.dataset.s; saveView(); viewIncidents(); });
@@ -882,29 +882,36 @@
     } finally { URL.revokeObjectURL(url); }
   }
 
-  function newIncidentSheet() {
+  function newIncidentSheet(ed) {
     const fb = isFB();
-    let prio = 'media', photo = null, cat = 'club', priv = false;
-    sheet(`<h2>${fb ? 'Nuevo mensaje' : 'Nueva incidencia'}</h2><form id="f" style="margin-top:12px">
-      ${fb ? `<div class="field"><span class="muted small">¿Sobre qué es?</span><div class="seg vis" id="cat" style="margin-top:6px"><button type="button" data-c="app">📱 La app</button><button type="button" data-c="club" class="on">🏋️ El club</button></div></div>
-      <div class="field"><span class="muted small">¿Quién lo puede ver?</span><div class="seg vis" id="vis" style="margin-top:6px"><button type="button" data-v="0" class="on">👥 Público</button><button type="button" data-v="1">🔒 Solo entrenadores</button></div>
-        <p class="muted small" id="vhint" style="margin:6px 0 12px">Lo ve todo el club.</p></div>` : ''}
-      <label class="field"><span>Título</span><input type="text" id="title" required placeholder="${fb ? 'p. ej. Más técnica de arrancada' : 'p. ej. Remo nº 3 no funciona'}"></label>
-      <label class="field"><span>${fb ? 'Mensaje' : 'Descripción'}</span><textarea id="desc" style="min-height:90px" placeholder="${fb ? 'Cuéntanos qué piensas' : 'Explica qué pasa'}"></textarea></label>
+    let prio = ed ? ed.priority : 'media', photo = null, cat = ed ? ed.category || 'club' : 'club', priv = ed ? !!ed.private : false;
+    sheet(`<h2>${ed ? (fb ? 'Editar mensaje' : 'Editar incidencia') : fb ? 'Nuevo mensaje' : 'Nueva incidencia'}</h2><form id="f" style="margin-top:12px">
+      ${fb ? `<div class="field"><span class="muted small">¿Sobre qué es?</span><div class="seg vis" id="cat" style="margin-top:6px"><button type="button" data-c="app" class="${cat === 'app' ? 'on' : ''}">📱 La app</button><button type="button" data-c="club" class="${cat === 'club' ? 'on' : ''}">🏋️ El club</button></div></div>
+      <div class="field"><span class="muted small">¿Quién lo puede ver?</span><div class="seg vis" id="vis" style="margin-top:6px"><button type="button" data-v="0" class="${priv ? '' : 'on'}">👥 Público</button><button type="button" data-v="1" class="${priv ? 'on' : ''}">🔒 Solo entrenadores</button></div>
+        <p class="muted small" id="vhint" style="margin:6px 0 12px">${priv ? 'Solo lo ves tú y los entrenadores (admins).' : 'Lo ve todo el club.'}</p></div>` : ''}
+      <label class="field"><span>Título</span><input type="text" id="title" required value="${esc(ed ? ed.title : '')}" placeholder="${fb ? 'p. ej. Más técnica de arrancada' : 'p. ej. Remo nº 3 no funciona'}"></label>
+      <label class="field"><span>${fb ? 'Mensaje' : 'Descripción'}</span><textarea id="desc" style="min-height:90px" placeholder="${fb ? 'Cuéntanos qué piensas' : 'Explica qué pasa'}">${esc(ed ? ed.description || '' : '')}</textarea></label>
       <div class="field"><span class="muted small">Prioridad</span><div class="pills" id="prio" style="margin-top:6px">${Object.entries(PRIO).map(([k, v]) => `<button type="button" class="chip ${k === prio ? 'on' : ''}" data-p="${k}" style="--c:${v[1]}">${v[0]}</button>`).join('')}</div></div>
-      <div class="field"><span class="muted small">Foto (opcional)</span>
+      ${ed ? '<p class="muted small">Se marcará como «Editado».</p>' : `<div class="field"><span class="muted small">Foto (opcional)</span>
         <label class="btn block ghost" style="margin-top:6px">📷 Hacer foto o elegir de la galería<input type="file" id="photo" accept="image/*" hidden></label>
-        <img id="prev" class="inc-photo hidden" alt=""></div>
-      <button class="btn primary block" id="go">${fb ? 'Enviar mensaje' : 'Crear incidencia'}</button></form>`, (s) => {
+        <img id="prev" class="inc-photo hidden" alt=""></div>`}
+      <button class="btn primary block" id="go">${ed ? 'Guardar cambios' : fb ? 'Enviar mensaje' : 'Crear incidencia'}</button></form>`, (s) => {
       on(s, '#cat [data-c]', 'click', (el) => { cat = el.dataset.c; s.querySelectorAll('#cat button').forEach((b) => b.classList.toggle('on', b === el)); });
       on(s, '#vis [data-v]', 'click', (el) => { priv = el.dataset.v === '1'; s.querySelectorAll('#vis button').forEach((b) => b.classList.toggle('on', b === el)); s.querySelector('#vhint').textContent = priv ? 'Solo lo ves tú y los entrenadores (admins).' : 'Lo ve todo el club.'; });
       on(s, '#prio [data-p]', 'click', (el) => { prio = el.dataset.p; s.querySelectorAll('#prio .chip').forEach((b) => b.classList.toggle('on', b === el)); });
-      s.querySelector('#photo').onchange = async (e) => {
+      if (s.querySelector('#photo')) s.querySelector('#photo').onchange = async (e) => {
         const file = e.target.files[0]; if (!file) return;
         try { photo = await compressImage(file); const pv = s.querySelector('#prev'); pv.src = URL.createObjectURL(photo); pv.classList.remove('hidden'); } catch (err) { toast('No se pudo leer la foto', true); }
       };
       s.querySelector('#f').onsubmit = async (e) => {
         e.preventDefault(); const b = s.querySelector('#go'); b.disabled = true; b.textContent = 'Guardando…';
+        if (ed) {
+          try {
+            await API.editMyIncident(ed.id, { title: s.querySelector('#title').value.trim(), description: s.querySelector('#desc').value.trim(), priority: prio, category: fb ? cat : null, private: fb ? priv : false });
+            toast('Cambios guardados'); closeSheet(); route();
+          } catch (err) { fail(err); b.disabled = false; b.textContent = 'Guardar cambios'; }
+          return;
+        }
         try {
           const inc = { center_id: S.center, title: s.querySelector('#title').value.trim(), description: s.querySelector('#desc').value.trim() || null, priority: prio, created_by: S.me.id };
           if (fb) Object.assign(inc, { category: cat, private: priv });
@@ -919,13 +926,15 @@
     const a = profById(i.created_by), cb = profById(i.closed_by);
     const fb = isFB();
     sheet(`<div class="row" style="flex-wrap:wrap">${prioTag(i.priority)}${incTags(i)}<span class="badge ${i.status === 'open' ? 'warn' : ''}">${i.status === 'open' ? 'Abierta' : 'Cerrada'}</span></div>
-      <h2 style="margin-top:8px">${esc(i.title)}</h2><p class="muted small">${esc(a ? a.name : '')} · ${fmtWhen(i.created_at)}</p>
+      <h2 style="margin-top:8px">${esc(i.title)}</h2><p class="muted small">${esc(a ? a.name : '')} · ${fmtWhen(i.created_at)}${i.edited_at ? ` · <i>Editado ${fmtWhen(i.edited_at)}</i>` : ''}</p>
+      ${i.created_by === S.me.id && i.status === 'open' ? `<button class="btn sm block" id="editinc" style="margin-bottom:10px">✏️ Editar ${fb ? 'mi mensaje' : 'mi incidencia'}</button>` : ''}
       ${i.description ? `<div class="workout-text" style="min-height:0">${esc(i.description)}</div>` : ''}
       ${i.photo_path ? '<img id="ph" class="inc-photo" alt="Foto de la incidencia">' : ''}
       ${i.status === 'closed' ? `<div class="section-title">${fb ? 'Respuesta' : 'Resolución'}</div><div class="card"><div>${esc(i.resolution || '')}</div><div class="muted small" style="margin-top:6px">${esc(cb ? cb.name : '')} · ${i.closed_at ? fmtWhen(i.closed_at) : ''}</div></div>` : ''}
       ${isAdmin() && i.status === 'open' ? `<div class="section-title">${fb ? 'Responder y cerrar' : 'Cerrar incidencia'}</div><label class="field"><textarea id="res" style="min-height:80px" placeholder="${fb ? 'Tu respuesta (obligatoria)' : '¿Cómo se ha resuelto? (obligatorio)'}"></textarea></label><button class="btn primary block" id="close">${fb ? 'Responder y cerrar' : 'Cerrar incidencia'}</button>` : ''}
       ${isAdmin() && i.status === 'closed' ? '<button class="btn ghost block" style="margin-top:12px" id="reopen">Reabrir</button>' : ''}
       ${isAdmin() ? `<button class="btn danger block" style="margin-top:8px" id="delinc">🗑 Eliminar ${fb ? 'mensaje' : 'incidencia'} definitivamente</button>` : ''}`, async (s) => {
+      const ei = s.querySelector('#editinc'); if (ei) ei.onclick = () => newIncidentSheet(i);
       const di = s.querySelector('#delinc');
       if (di) di.onclick = async () => {
         if (!(await confirmSheet(fb ? 'Eliminar mensaje' : 'Eliminar incidencia', 'Se borra para siempre, con su foto y su respuesta. No se puede deshacer.', 'Eliminar', true))) return incidentSheet(i);

@@ -141,6 +141,7 @@
         ok(await sb.from('incidents').insert(Object.assign({}, inc, { photo_path })));
       },
       async updateIncident(id, patch) { ok(await sb.from('incidents').update(patch).eq('id', id)); },
+      editMyIncident: (id, x) => rpc('edit_my_incident', { p_id: id, p_title: x.title, p_description: x.description, p_priority: x.priority, p_category: x.category, p_private: x.private }),
       async deleteIncident(i) {
         ok(await sb.from('incidents').delete().eq('id', i.id));
         if (i.photo_path) await sb.storage.from('incidencias').remove([i.photo_path]);
@@ -476,6 +477,16 @@
         save();
       },
       async updateIncident(id, patch) { needAdmin(); Object.assign(db.incidents.find((i) => i.id === id), patch); save(); },
+      async editMyIncident(id, x) {
+        const i = db.incidents.find((y) => y.id === id);
+        if (!i || i.created_by !== session) throw new Error('Solo puedes editar tus mensajes');
+        if (i.status !== 'open') throw new Error('Este mensaje ya está cerrado');
+        if (!(x.title || '').trim()) throw new Error('Escribe un título');
+        Object.assign(i, { title: x.title.trim(), description: (x.description || '').trim() || null, priority: x.priority, edited_at: nowIso() });
+        if (i.center_id === 'club') Object.assign(i, { category: x.category, private: !!x.private });
+        db.notifications.filter((n) => n.kind === 'message' && n.ref === id).forEach((n) => Object.assign(n, { label: i.title, body: i.description, private: !!i.private }));
+        save();
+      },
       async deleteIncident(i) { needAdmin(); db.incidents = db.incidents.filter((x) => x.id !== i.id); db.notifications = db.notifications.filter((n) => !(n.kind === 'message' && n.ref === i.id)); save(); },
       photoUrl: async (p) => p,
       // ----- fase 3
