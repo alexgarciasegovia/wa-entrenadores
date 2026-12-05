@@ -294,7 +294,7 @@
     const sp = specialOf(date);
     const btn = isAdmin() ? `<button class="btn sm ghost" data-dayopt="${date}">⋯ Opciones del día</button>` : '';
     if (sp && sp.kind === 'closed') return `<div class="closed-banner"><b>🔒 Cerrado</b><span>${esc(sp.reason)}</span>${btn}</div>`;
-    if (sp && sp.kind === 'special') return `<div class="special-banner"><b>★ Horario especial</b>${sp.reason ? `<span>${esc(sp.reason)}</span>` : ''}${btn}</div>`;
+    if (sp && sp.kind === 'special') return `<div class="special-banner"><b>★ ${sp.reason === 'Horario cambiado' ? 'Día con cambios' : 'Horario especial'}</b>${sp.reason && sp.reason !== 'Horario cambiado' ? `<span>${esc(sp.reason)}</span>` : ''}${btn}</div>`;
     return btn ? `<div class="row" style="justify-content:flex-end;margin-bottom:10px">${btn}</div>` : '';
   }
   function dayChips(mon) {
@@ -726,7 +726,7 @@
     const wd = +(sessionStorage.getItem('wa_tpl_day') || 1);
     const slots = S.template.filter((t) => t.weekday === wd).sort((a, b) => a.start_time.localeCompare(b.start_time));
     const main = shell('gestion', `${tabs}
-      <p class="muted small">El horario que se repite cada semana en <b>${esc(S.centers.find((c) => c.id === S.center).name)}</b>. Los cambios de un día concreto se hacen desde Entrenadores.</p>
+      <p class="muted small">El horario que se repite cada semana en <b>${esc(S.centers.find((c) => c.id === S.center).name)}</b>. Para cambiar un día concreto (cerrarlo, quitar o cambiar clases, cerrar antes…) ve a <b>Clases</b>, elige el día y toca <b>«⋯ Opciones del día»</b>.</p>
       <div class="daychips">${[1, 2, 3, 4, 5, 6, 7].map((d) => `<button data-wd="${d}" class="${d === wd ? 'on' : ''}"><small>${DAYS_S[d]}</small>${S.template.filter((t) => t.weekday === d).length}</button>`).join('')}</div>
       <div class="list">${slots.map((s) => { const t = typeById(s.class_type_id); return `<div class="slot"><span class="typebar" style="background:${t ? esc(t.color) : '#444'}"></span><div class="time">${s.start_time}<small>${s.end_time}</small></div><div class="grow"><b>${t ? esc(t.name) : '?'}</b></div><button class="icon-btn" data-del="${s.id}">🗑</button></div>`; }).join('') || '<div class="empty-state">Sin clases este día.</div>'}</div>
       <form id="add" class="card" style="margin-top:14px"><b>Añadir clase el ${DAYS[wd].toLowerCase()}</b>
@@ -749,6 +749,7 @@
 
   // ---------------------------------------------------------------- DÍAS ESPECIALES (admins)
   function daySheet(date, assigns) {
+    assigns = assigns || [];
     const sp = specialOf(date);
     const typeOpts = S.types.filter((t) => t.active).map((t) => `<option value="${t.id}">${esc(t.name)}</option>`).join('');
     const addForm = (label) => `<form id="addcls" class="card" style="margin-top:12px"><b>${label}</b>
@@ -761,12 +762,18 @@
         <button class="btn primary block" id="normal">Volver al horario normal</button>`;
     } else if (sp && sp.kind === 'special') {
       const slots = daySlots(date, assigns);
-      html += `<div class="special-banner" style="margin-top:12px"><b>★ Horario especial</b>${sp.reason ? `<span>${esc(sp.reason)}</span>` : ''}</div>
-        <div class="list">${slots.map((x) => { const t = typeById(x.class_type_id); return `<div class="slot"><span class="typebar" style="background:${t ? esc(t.color) : '#444'}"></span><div class="time">${x.start_time}<small>${x.end_time}</small></div><div class="grow"><b>${t ? esc(t.name) : ''}</b></div><button class="icon-btn" data-rm="${x.start_time}">🗑</button></div>`; }).join('') || '<p class="muted">Todavía no hay clases. Añade la primera abajo.</p>'}</div>
+      html += `<div class="special-banner" style="margin-top:12px"><b>★ ${sp.reason === 'Horario cambiado' ? 'Día con cambios' : 'Horario especial'}</b>${sp.reason && sp.reason !== 'Horario cambiado' ? `<span>${esc(sp.reason)}</span>` : ''}</div>
+        <p class="muted small">Cambia el tipo o la hora de fin de cada clase, o quítala con 🗑. Solo afecta a este día.</p>
+        <div class="list">${slots.map((x) => { const t = typeById(x.class_type_id); const co = profById(x.coach_id); return `<div class="slot sp-row" data-st="${x.start_time}"><span class="typebar" style="background:${t ? esc(t.color) : '#444'}"></span>
+          <div class="grow" style="min-width:0"><div class="row" style="gap:6px"><b>${x.start_time}</b><span class="muted">–</span><input type="time" class="sp-en" value="${x.end_time}" style="width:auto;flex:1;min-width:0"></div>
+          <select class="sp-ty" style="margin-top:6px">${S.types.filter((y) => y.active || y.id === x.class_type_id).map((y) => `<option value="${y.id}" ${y.id === x.class_type_id ? 'selected' : ''}>${esc(y.name)}</option>`).join('')}</select>
+          ${co ? `<div class="muted small" style="margin-top:4px">${esc(co.name)}</div>` : ''}</div><button class="icon-btn" data-rm="${x.start_time}" title="Quitar">🗑</button></div>`; }).join('') || '<p class="muted">Todavía no hay clases. Añade la primera abajo.</p>'}</div>
         ${addForm('Añadir clase al horario especial')}
         <button class="btn ghost block" style="margin-top:12px" id="normal">Volver al horario normal</button>`;
     } else {
       html += `<p class="muted">Elige qué hacer con este día:</p>
+        <div class="card" style="margin-top:8px"><b>✏️ Cambiar las clases de este día</b><p class="muted small" style="margin:4px 0 8px">Parte del horario normal de este día: quita clases (p. ej. cerrar antes), cambia el tipo o la hora. El horario base no cambia y puedes volver al normal cuando quieras.</p>
+          <button class="btn primary block" id="modify">Editar este día</button></div>
         <div class="card" style="margin-top:8px"><b>🔒 Cerrado / Festivo</b><p class="muted small" style="margin:4px 0 8px">Aparece cerrado en todos los horarios. No cuenta horas.</p>
           <label class="field"><span>Motivo (obligatorio)</span><input type="text" id="reason" placeholder="p. ej. Navidad"></label><button class="btn danger block" id="close">Cerrar este día</button></div>
         <div class="card" style="margin-top:10px"><b>★ Horario especial</b><p class="muted small" style="margin:4px 0 8px">Sustituye el horario normal de ese día. Después añades las clases que quieras.</p>
@@ -780,6 +787,23 @@
         const r = $('reason').value.trim(); if (!r) return toast('Escribe el motivo', true);
         try { await API.setSpecialDay({ center_id: S.center, date, kind: 'closed', reason: r, created_by: S.me.id }); done('Día cerrado'); } catch (e) { fail(e); }
       };
+      if ($('modify')) $('modify').onclick = async () => {
+        try {
+          const cur = daySlots(date, assigns);
+          await API.upsertAssignments(cur.map((x) => ({ center_id: S.center, date, start_time: x.start_time, end_time: x.end_time, class_type_id: x.class_type_id, coach_id: x.coach_id || null, updated_by: S.me.id })));
+          await API.setSpecialDay({ center_id: S.center, date, kind: 'special', reason: 'Horario cambiado', created_by: S.me.id });
+          const a = await loadRange(date, date, S.center);
+          route().then(() => daySheet(date, a));
+        } catch (e) { fail(e); }
+      };
+      on(s, '.sp-row .sp-ty, .sp-row .sp-en', 'change', async (el) => {
+        const row = el.closest('.sp-row'); const st = row.dataset.st; const x = daySlots(date, assigns).find((y) => y.start_time === st); if (!x) return;
+        const en = row.querySelector('.sp-en').value; if (!en || en <= st) return toast('La hora de fin debe ser posterior', true);
+        try {
+          await API.upsertAssignments([{ center_id: S.center, date, start_time: st, end_time: en, class_type_id: row.querySelector('.sp-ty').value, coach_id: x.coach_id || null, updated_by: S.me.id }]);
+          toast('Guardado'); const a = await loadRange(date, date, S.center); assigns = a; route().then(() => daySheet(date, a));
+        } catch (e) { fail(e); }
+      });
       if ($('special')) $('special').onclick = async () => {
         if (!(await confirmSheet('Horario especial', 'Se quitarán las asignaciones de ese día y empezarás con el día vacío para añadir las clases.', 'Continuar'))) return;
         try {
@@ -791,8 +815,18 @@
       };
       if ($('normal')) $('normal').onclick = async () => {
         const special = sp && sp.kind === 'special';
-        if (special && !(await confirmSheet('Volver al horario normal', 'Se borran las clases del horario especial de ese día.', 'Volver', true))) return;
-        try { if (special) await API.deleteAssignmentsOfDay(S.center, date); await API.clearSpecialDay(S.center, date); done('Horario normal'); } catch (e) { fail(e); }
+        if (special && !(await confirmSheet('Volver al horario normal', 'Ese día vuelve a tener las clases del horario base. Se mantienen los entrenadores de las clases que coinciden.', 'Volver'))) return;
+        try {
+          if (special) {
+            const base = S.template.filter((t) => t.weekday === weekday(date));
+            const mine = assigns.filter((a) => a.date === date && a.center_id === S.center);
+            await API.deleteAssignmentsOfDay(S.center, date);
+            const keep = mine.filter((a) => a.coach_id && base.some((t) => t.start_time === a.start_time))
+              .map((a) => { const t = base.find((y) => y.start_time === a.start_time); return { center_id: S.center, date, start_time: t.start_time, end_time: t.end_time, class_type_id: null, coach_id: a.coach_id, updated_by: S.me.id }; });
+            await API.upsertAssignments(keep);
+          }
+          await API.clearSpecialDay(S.center, date); done('Horario normal');
+        } catch (e) { fail(e); }
       };
       on(s, '[data-rm]', 'click', async (el) => {
         try { await API.deleteAssignment(S.center, date, el.dataset.rm); const a = await loadRange(date, date, S.center); route().then(() => daySheet(date, a)); } catch (e) { fail(e); }
