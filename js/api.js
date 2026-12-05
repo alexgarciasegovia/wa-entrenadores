@@ -238,6 +238,12 @@
       },
       async closeAnnouncement(id, by) { ok(await sb.from('announcements').update({ closed_at: by ? new Date().toISOString() : null, closed_by: by || null }).eq('id', id)); },
       async deleteAnnouncement(id) { ok(await sb.from('announcements').delete().eq('id', id)); },
+      // ----- eliminar un perfil desactivado (admins)
+      async deleteProfile(id) {
+        const photos = await rpc('admin_delete_profile', { p_profile: id });
+        try { if (photos && photos.length) await sb.storage.from('incidencias').remove(photos); } catch (e) { /* ya no se ve */ }
+        try { const l = await sb.storage.from('avatares').list(id); if (l.data && l.data.length) await sb.storage.from('avatares').remove(l.data.map((f) => `${id}/${f.name}`)); } catch (e) { /* nada */ }
+      },
       // ----- ficha pública de los entrenadores (admins)
       coachProfiles: async () => ok(await sb.from('coach_profiles').select('*')),
       async saveCoachProfile(c) { ok(await sb.from('coach_profiles').upsert(Object.assign({}, c, { updated_at: new Date().toISOString() }))); },
@@ -574,6 +580,18 @@
       },
       async closeAnnouncement(id, by) { needAdmin(); Object.assign(annList().find((y) => y.id === id), { closed_at: by ? nowIso() : null, closed_by: by || null }); save(); },
       async deleteAnnouncement(id) { needAdmin(); db.ann = annList().filter((y) => y.id !== id); save(); },
+      // ----- eliminar un perfil desactivado (admins)
+      async deleteProfile(id) {
+        needAdmin(); const p = db.profiles.find((x) => x.id === id);
+        if (!p) throw new Error('Ese perfil no existe'); if (p.role === 'admin') throw new Error('No se puede eliminar a un admin'); if (p.active) throw new Error('Primero hay que desactivarlo');
+        db.profiles = db.profiles.filter((x) => x.id !== id);
+        ['athlete_stats', 'athlete_log', 'results', 'notifications'].forEach((k) => { db[k] = (db[k] || []).filter((x) => x.profile_id !== id && x.actor_id !== id); });
+        db.club_comments = (db.club_comments || []).filter((x) => x.author_id !== id);
+        db.incidents = (db.incidents || []).filter((x) => x.created_by !== id);
+        (db.competitions || []).forEach((c) => { c.entries = (c.entries || []).filter((e) => e.profile_id !== id); if (c.athletes) c.athletes = c.athletes.filter((x) => x !== id); });
+        db.assignments.forEach((a) => { if (a.coach_id === id) a.coach_id = null; });
+        save();
+      },
       // ----- ficha pública de los entrenadores (admins)
       coachProfiles: () => wait(db.coach_profiles || []),
       async saveCoachProfile(c) {

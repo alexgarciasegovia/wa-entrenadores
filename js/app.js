@@ -637,6 +637,26 @@
       <div class="row" style="margin-top:8px"><a class="btn sm grow" target="_blank" rel="noopener" href="https://wa.me/?text=${encodeURIComponent(msg)}">Enviar por WhatsApp</a><button type="button" class="btn sm grow" data-copycode="${esc(msg)}">Copiar mensaje</button></div>`;
   }
 
+  function deleteProfileSheet(p, codes) {
+    const ath = isClubAthlete(p), coach = p.role === 'coach';
+    sheet(`<h2>Eliminar a ${esc(p.name)}</h2>
+      <div class="card" style="border-color:#b91c1c;margin-top:10px"><b>⚠️ Esto no se puede deshacer.</b>
+        <p class="small" style="margin:6px 0 0">Se borra para siempre su perfil, su cuenta de acceso, su foto${ath ? ', su ficha, su historial de peso y RMs, sus competiciones y resultados' : ''}, sus comentarios, mensajes y elogios.</p>
+        ${coach ? '<p class="small" style="margin:6px 0 0"><b>También es entrenador:</b> sus turnos asignados se quedarán sin entrenador y sus horas dejarán de salir en el registro de horas.</p>' : ''}</div>
+      ${ath ? '<p class="muted small" style="margin-top:12px">Antes de eliminarlo, descarga su histórico en PDF por si lo necesitas en el futuro.</p><button class="btn block" id="pdf2">📄 Descargar histórico (PDF)</button>' : ''}
+      <label class="field" style="margin-top:14px"><span>Para confirmar, escribe su nombre: <b>${esc(p.name)}</b></span><input type="text" id="conf" autocomplete="off"></label>
+      <button class="btn danger block" id="go" disabled>Eliminar definitivamente</button>
+      <button class="btn ghost block" style="margin-top:8px" id="back">Cancelar</button>`, (s) => {
+      const go = s.querySelector('#go'), inp = s.querySelector('#conf');
+      inp.oninput = () => { go.disabled = inp.value.trim().toLowerCase() !== p.name.trim().toLowerCase(); };
+      if (s.querySelector('#pdf2')) s.querySelector('#pdf2').onclick = () => athletePdf(p);
+      s.querySelector('#back').onclick = () => profileSheet(p, codes);
+      go.onclick = async () => {
+        go.disabled = true;
+        try { await API.deleteProfile(p.id); toast(p.name + ' eliminado'); closeSheet(); route(); } catch (e) { go.disabled = false; fail(e); }
+      };
+    });
+  }
   function profileSheet(p, codes) {
     const isNew = !p;
     const v = p ? Object.assign({}, p) : { name: '', color: COLORS[Math.floor(Math.random() * COLORS.length)], role: S.center === 'club' ? 'athlete' : 'coach', centers: [S.center], active: true };
@@ -654,7 +674,11 @@
       ${!isNew && !hasAcc && codes[p.id] ? shareCodeHtml(p, codes[p.id]) : ''}
       ${!isNew && p.id !== S.me.id ? `<div class="section-title">Otras acciones</div><div class="list">
         ${hasAcc ? '<button class="btn block" id="reset">🔑 Restablecer acceso (nuevo código)</button>' : ''}
-        <button class="btn ${p.active ? 'danger' : ''} block" id="toggle">${p.active ? 'Desactivar (se conserva su histórico)' : 'Reactivar'}</button></div>` : ''}`, (s) => {
+        ${isClubAthlete(p) ? '<button class="btn block" id="pdf">📄 Descargar histórico (PDF)</button>' : ''}
+        <button class="btn ${p.active ? 'danger' : ''} block" id="toggle">${p.active ? 'Desactivar (se conserva su histórico)' : 'Reactivar'}</button>
+        ${!p.active && p.role !== 'admin' ? '<button class="btn danger block" id="delprof">🗑 Eliminar definitivamente</button>' : ''}</div>` : ''}`, (s) => {
+      const pb = s.querySelector('#pdf'); if (pb) pb.onclick = () => athletePdf(p);
+      const dp = s.querySelector('#delprof'); if (dp) dp.onclick = () => deleteProfileSheet(p, codes);
       let color = v.color;
       on(s, '[data-col]', 'click', (el) => { color = el.dataset.col; s.querySelectorAll('[data-col]').forEach((b) => b.classList.toggle('on', b === el)); });
       on(s, '[data-copycode]', 'click', (el) => copyText(el.dataset.copycode));
@@ -1433,11 +1457,12 @@
     const pill = await complimentPill(p);
     sheet(`${athHead(p, '', pill)}
       ${statsCard(st)}
-      <button class="btn block" style="margin-top:10px" id="edit">✏️ Editar ficha</button>
+      <div class="row" style="margin-top:10px"><button class="btn grow" id="edit">✏️ Editar ficha</button><button class="btn grow" id="pdf">📄 PDF histórico</button></div>
       <div class="section-title">Competiciones</div>${compResultsHtml(mine, res, p.id)}
       <div class="section-title">Historial</div>${logHtml(log, true)}`, (s) => {
       bindPill(s, p, () => athleteSheet(profById(p.id) || p));
       s.querySelector('#edit').onclick = () => fichaSheet(p, st, false, () => athleteSheet(profById(p.id) || p));
+      s.querySelector('#pdf').onclick = () => athletePdf(p);
       bindLog(s, () => athleteSheet(p));
       on(s, '[data-res]', 'click', (el) => resultSheet(mine.find((c) => c.id === el.dataset.res), res.find((r) => r.competition_id === el.dataset.res), () => athleteSheet(p), p.id));
     });
@@ -1540,6 +1565,7 @@
       <div class="section-title">Mis competiciones</div>
       ${mine.length ? compResultsHtml(mine, res, S.me.id) : '<div class="card muted">Todavía no estás inscrito en ninguna competición.</div>'}
       <div class="section-title">Mi historial</div>${logHtml(log, true)}
+      <button class="btn block" style="margin-top:10px" id="mypdf">📄 Descargar mi histórico (PDF)</button>
       <div class="section-title">Mis mensajes</div>
       ${myIncs.length ? `<div class="list">${myIncs.slice(0, 10).map((i) => `<button class="slot" data-myinc="${i.id}"><span class="typebar" style="background:${PRIO[i.priority][1]}"></span><div class="grow"><b>${esc(i.title)}</b><div class="muted small">${i.status === 'open' ? 'Abierta' : 'Cerrada'} · ${fmtWhen(i.created_at)}</div></div><span class="muted">›</span></button>`).join('')}</div>` : '<div class="card muted">No has enviado mensajes.</div>'}
       <div class="section-title">Mi color</div>
@@ -1550,6 +1576,7 @@
       <button class="btn danger block" id="out">Cerrar sesión</button>
       ${API.demo ? '<button class="btn ghost block sm" id="resetdemo">Borrar datos de la demo</button>' : ''}</div>`);
     main.querySelector('#edit').onclick = () => fichaSheet(S.me, st, false, viewProfile);
+    main.querySelector('#mypdf').onclick = () => athletePdf(S.me);
     bindLog(main, viewProfile);
     on(main, '[data-res]', 'click', (el) => resultSheet(mine.find((c) => c.id === el.dataset.res), res.find((r) => r.competition_id === el.dataset.res), viewProfile));
     on(main, '[data-myinc]', 'click', (el) => incidentSheet(myIncs.find((i) => i.id === el.dataset.myinc)));
@@ -1564,6 +1591,79 @@
   }
 
 
+
+
+  // ---------------------------------------------------------------- PDF DEL HISTÓRICO DE UN ATLETA
+  async function athletePdf(p) {
+    toast('Preparando el PDF…');
+    let st, log, res, comps;
+    try { [[st], log, res, comps] = await Promise.all([API.athleteStats(p.id), API.athleteLog(p.id), API.results(p.id), API.competitions()]); } catch (e) { return fail(e); }
+    if (!window.jspdf) { try { await loadScript('vendor/jspdf.umd.min.js'); } catch (e) { return fail(e); } }
+    const { jsPDF } = window.jspdf; const doc = new jsPDF({ unit: 'mm', format: 'a4' });
+    const W = 210, M = 15; let y = 0;
+    const kgT = (v) => (v == null || v === '' || !+v ? '—' : String(+v).replace('.', ',') + ' kg');
+    const dateT = (d) => { const x = parse(d); return `${pad(x.getDate())}/${pad(x.getMonth() + 1)}/${x.getFullYear()}`; };
+    const need = (h) => { if (y + h > 282) { doc.addPage(); y = 18; } };
+    const title = (t) => { need(14); y += 4; doc.setFont('helvetica', 'bold'); doc.setFontSize(12); doc.setTextColor(0, 103, 106); doc.text(t, M, y); doc.setDrawColor(0, 103, 106); doc.line(M, y + 1.5, W - M, y + 1.5); doc.setTextColor(0); y += 8; };
+    const line = (label, value) => { need(7); doc.setFont('helvetica', 'normal'); doc.setFontSize(10); doc.setTextColor(110); doc.text(label, M, y); doc.setTextColor(0); doc.setFont('helvetica', 'bold'); doc.text(String(value), M + 55, y); y += 6; };
+    // Cabecera
+    doc.setFillColor(0, 0, 0); doc.rect(0, 0, W, 34, 'F');
+    try { const im = await imgData(LOGO.club); const h = 22; doc.addImage(im.data, 'PNG', M, 6, (im.w / im.h) * h, h); } catch (e) { /* sin logo */ }
+    doc.setTextColor(255); doc.setFont('helvetica', 'bold'); doc.setFontSize(16); doc.text('Histórico del atleta', W - M, 15, { align: 'right' });
+    doc.setFont('helvetica', 'normal'); doc.setFontSize(10); doc.text('Club competición Weightlifting Academy', W - M, 22, { align: 'right' });
+    doc.setTextColor(0); y = 48;
+    doc.setFont('helvetica', 'bold'); doc.setFontSize(18); doc.text(p.name, M, y); y += 8;
+    title('Datos');
+    line('Sexo', sexLabel(p.sex) || '—');
+    line('Categoría', p.category ? catLabel(p.category) : '—');
+    line('Estado', p.active ? 'Activo' : 'Desactivado');
+    title('Ficha actual');
+    line('Peso corporal', kgT(st && st.bodyweight));
+    line('RM arrancada', kgT(st && st.snatch_rm));
+    line('RM dos tiempos', kgT(st && st.cj_rm));
+    line('Total olímpico', kgT(total(st)));
+    // Competiciones
+    const mine = comps.filter((c) => c.athletes.includes(p.id)).sort((a, b) => myDate(b, p.id).localeCompare(myDate(a, p.id)));
+    title(`Competiciones (${mine.length})`);
+    if (!mine.length) { doc.setFont('helvetica', 'normal'); doc.setFontSize(10); doc.text('No ha participado en ninguna competición.', M, y); y += 6; }
+    let season = null;
+    mine.forEach((c) => {
+      if (c.season !== season) { season = c.season; need(10); doc.setFont('helvetica', 'bold'); doc.setFontSize(10); doc.setTextColor(110); doc.text(`TEMPORADA ${season}`, M, y); doc.setTextColor(0); y += 6; }
+      const r = res.find((x) => x.competition_id === c.id && x.profile_id === p.id); const g = groupOfP(c, p.id);
+      need(r ? 30 : 16);
+      doc.setFillColor(245, 245, 245); doc.rect(M, y - 4.5, W - 2 * M, r ? 27 : 13, 'F');
+      doc.setFont('helvetica', 'bold'); doc.setFontSize(11); doc.text(c.name, M + 2, y);
+      doc.setFont('helvetica', 'normal'); doc.setFontSize(9); doc.text(dateT(myDate(c, p.id)), W - M - 2, y, { align: 'right' });
+      y += 5; doc.setTextColor(90);
+      doc.text([c.kind, c.location, g ? `Tanda: ${g.name}${g.weigh_in ? ' · pesaje ' + g.weigh_in : ''}${g.start_time ? ' · inicio ' + g.start_time : ''}` : 'Sin tanda'].filter(Boolean).join(' · '), M + 2, y);
+      doc.setTextColor(0); y += 5;
+      if (r) {
+        const a = r.attempts || {}; const sm = resSummary(a);
+        const row = (lbl, l, best) => {
+          doc.setFont('helvetica', 'normal'); doc.setFontSize(9); doc.text(lbl, M + 2, y);
+          [0, 1, 2].forEach((i) => { const x = (l || [])[i]; const t = x && x.kg ? `${String(x.kg).replace('.', ',')} ${x.ok ? 'OK' : x.ok === false ? 'X' : ''}` : '—';
+            if (x && x.ok === false) doc.setTextColor(185, 28, 28); else if (x && x.ok) doc.setTextColor(21, 128, 61);
+            doc.text(t, M + 40 + i * 28, y); doc.setTextColor(0); });
+          doc.setFont('helvetica', 'bold'); doc.text(best ? kgT(best) : '—', W - M - 2, y, { align: 'right' }); y += 5;
+        };
+        row('Arrancada', a.sn, sm.sn); row('Dos tiempos', a.cj, sm.cj);
+        doc.setFont('helvetica', 'bold'); doc.setFontSize(10); doc.text('Total', M + 2, y); doc.text(sm.total ? kgT(sm.total) : '—', W - M - 2, y, { align: 'right' }); y += 7;
+      } else { doc.setFontSize(9); doc.setTextColor(120); doc.text('Sin resultados', M + 2, y); doc.setTextColor(0); y += 6; }
+      y += 2;
+    });
+    // Historial de cambios
+    title(`Historial de peso y RMs (${log.length})`);
+    if (!log.length) { doc.setFont('helvetica', 'normal'); doc.setFontSize(10); doc.text('Sin cambios registrados.', M, y); y += 6; }
+    log.slice().sort((a, b) => b.created_at.localeCompare(a.created_at)).forEach((l, i) => {
+      need(7); if (i % 2) { doc.setFillColor(248, 248, 248); doc.rect(M, y - 4.5, W - 2 * M, 6.5, 'F'); }
+      doc.setFont('helvetica', 'normal'); doc.setFontSize(9);
+      doc.text(dateT(iso(new Date(l.created_at))), M + 2, y); doc.text(FIELD[l.field] || l.field, M + 30, y);
+      doc.text(l.old_value != null ? `${kgT(l.old_value)}  ->  ${kgT(l.new_value)}` : `${kgT(l.new_value)} (primer registro)`, M + 75, y); y += 6.5;
+    });
+    const n = doc.getNumberOfPages();
+    for (let i = 1; i <= n; i++) { doc.setPage(i); doc.setFont('helvetica', 'normal'); doc.setFontSize(8); doc.setTextColor(120); doc.text(`Generado el ${fmtWhen(new Date().toISOString())} · App WA Entrenadores · ${i}/${n}`, M, 291); }
+    doc.save(`historico_${p.name.normalize('NFD').replace(/[^\w]/g, '')}_${today()}.pdf`); toast('PDF descargado');
+  }
 
   // ---------------------------------------------------------------- FICHA DE ENTRENADOR (la ve todo el club)
   const coachHtml = (p, c, pill) => `<div class="ath-head"><div class="ph">${avatar(p, 'xl')}${pill || ''}</div><h2>${esc(p.name)}</h2><span class="badge accent">Entrenador</span>
