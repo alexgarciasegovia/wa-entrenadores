@@ -4,6 +4,17 @@
   const t5 = (t) => (t || '').slice(0, 5);
   const normSlot = (r) => r && Object.assign({}, r, { start_time: t5(r.start_time), end_time: t5(r.end_time) });
 
+  // Forma común de una competición: tandas con sus participantes
+  function shapeComp(c, groups, entries) {
+    const gs = groups.map((g) => ({ id: g.id, name: g.name, date: g.date || null, weigh_in: t5(g.weigh_in) || null, start_time: t5(g.start_time) || null,
+      athletes: entries.filter((e) => e.group_id === g.id).map((e) => e.profile_id) }))
+      .sort((a, b) => ((a.date || c.date) + (a.start_time || '99')).localeCompare((b.date || c.date) + (b.start_time || '99')) || a.name.localeCompare(b.name));
+    const groupOf = {}; entries.forEach((e) => (groupOf[e.profile_id] = e.group_id || null));
+    const out = Object.assign({}, c, { season: c.season || +String(c.date).slice(0, 4), groups: gs, athletes: entries.map((e) => e.profile_id), groupOf });
+    delete out.competition_groups; delete out.competition_athletes; delete out.entries;
+    return out;
+  }
+
   // ---------------------------------------------------------------- SUPABASE
   function supabaseApi() {
     const sb = window.supabase.createClient(cfg.SUPABASE_URL, cfg.SUPABASE_KEY);
@@ -155,18 +166,29 @@
       async updateClubComment(id, body) { ok(await sb.from('club_comments').update({ body, updated_at: new Date().toISOString() }).eq('id', id)); },
       async deleteClubComment(id) { ok(await sb.from('club_comments').delete().eq('id', id)); },
       async competitions() {
-        return ok(await sb.from('competitions').select('*, competition_athletes(profile_id)').order('date').order('time'))
-          .map((c) => Object.assign(c, { time: t5(c.time), athletes: (c.competition_athletes || []).map((x) => x.profile_id) }));
+        return ok(await sb.from('competitions').select('*, competition_groups(*), competition_athletes(profile_id, group_id)').order('date'))
+          .map((c) => shapeComp(c, c.competition_groups || [], c.competition_athletes || []));
       },
-      async saveCompetition(c, athletes) {
-        const row = { date: c.date, time: c.time || null, name: c.name, kind: c.kind || null, location: c.location || null, notes: c.notes || null };
+      async saveCompetition(c) {
+        const row = { date: c.date, season: c.season, name: c.name, kind: c.kind || null, location: c.location || null, notes: c.notes || null };
         let id = c.id;
         if (id) ok(await sb.from('competitions').update(row).eq('id', id));
         else id = ok(await sb.from('competitions').insert(Object.assign(row, { created_by: c.created_by })).select('id').single()).id;
-        ok(await sb.from('competition_athletes').delete().eq('competition_id', id));
-        if (athletes.length) ok(await sb.from('competition_athletes').insert(athletes.map((p) => ({ competition_id: id, profile_id: p }))));
         return id;
       },
+      async saveGroup(g, athletes) {
+        const row = { competition_id: g.competition_id, name: g.name, date: g.date || null, weigh_in: g.weigh_in || null, start_time: g.start_time || null };
+        let id = g.id;
+        if (id) ok(await sb.from('competition_groups').update(row).eq('id', id));
+        else id = ok(await sb.from('competition_groups').insert(row).select('id').single()).id;
+        ok(await sb.from('competition_athletes').delete().eq('group_id', id));
+        if (athletes.length) {
+          ok(await sb.from('competition_athletes').delete().eq('competition_id', g.competition_id).is('group_id', null).in('profile_id', athletes));
+          ok(await sb.from('competition_athletes').insert(athletes.map((p) => ({ competition_id: g.competition_id, profile_id: p, group_id: id }))));
+        }
+        return id;
+      },
+      async deleteGroup(id) { ok(await sb.from('competition_groups').delete().eq('id', id)); },
       async deleteCompetition(id) { ok(await sb.from('competitions').delete().eq('id', id)); },
       async results(profileId) {
         let q = sb.from('competition_results').select('*');
@@ -197,7 +219,7 @@
 
   // ---------------------------------------------------------------- DEMO
   function demoApi() {
-    const KEY = 'wa_demo_v3';
+    const KEY = 'wa_demo_v4';
     const uid = () => Math.random().toString(36).slice(2, 10) + Date.now().toString(36);
     let db;
     try { db = JSON.parse(localStorage.getItem(KEY)); } catch (e) { db = null; }
@@ -245,9 +267,15 @@
       ];
       const dd = (n) => { const x = new Date(); x.setDate(x.getDate() + n); return x.getFullYear() + '-' + String(x.getMonth() + 1).padStart(2, '0') + '-' + String(x.getDate()).padStart(2, '0'); };
       const competitions = [
-        { id: uid(), date: dd(-20), time: '10:00', name: 'Open de Madrid', kind: 'Autonómico', location: 'Madrid', notes: '', athletes: [carla.id, ivan.id], created_at: ago(40) },
-        { id: uid(), date: dd(24), time: '09:30', name: 'Campeonato de España Sub-23', kind: 'Nacional', location: 'Gijón', notes: 'Pesaje a las 7:30', athletes: [ivan.id], created_at: ago(5) },
+        { id: uid(), date: dd(-20), name: 'Open de Madrid', kind: 'Autonómico', location: 'Madrid', notes: '', created_at: ago(40) },
+        { id: uid(), date: dd(24), name: 'Campeonato de España Sub-23', kind: 'Nacional', location: 'Gijón', notes: 'Traed el DNI', created_at: ago(5) },
       ];
+      competitions.forEach((c) => (c.season = +c.date.slice(0, 4)));
+      const g1 = uid(), g2 = uid(), g3 = uid();
+      competitions[0].groups = [{ id: g1, name: 'Tanda 1 chicas', date: null, weigh_in: '08:00', start_time: '10:00' }, { id: g2, name: 'Tanda 2 chicos', date: null, weigh_in: '10:00', start_time: '12:00' }];
+      competitions[0].entries = [{ profile_id: carla.id, group_id: g1 }, { profile_id: ivan.id, group_id: g2 }];
+      competitions[1].groups = [{ id: g3, name: 'Tanda B chicos -75', date: null, weigh_in: '07:30', start_time: '09:30' }];
+      competitions[1].entries = [{ profile_id: ivan.id, group_id: g3 }];
       const types = [];
       const T = (c, n, col, s) => { const t = { id: uid(), center_id: c, name: n, color: col, sort: s, active: true }; types.push(t); return t; };
       const wa = {};
@@ -410,19 +438,35 @@
       },
       async updateClubComment(id, body) { const c = db.club_comments.find((x) => x.id === id); if (c.author_id !== session) throw new Error('Solo puedes editar tus comentarios'); Object.assign(c, { body, updated_at: nowIso() }); save(); },
       async deleteClubComment(id) { const c = db.club_comments.find((x) => x.id === id); if (c.author_id !== session) throw new Error('Solo puedes borrar tus comentarios'); db.club_comments = db.club_comments.filter((x) => x.id !== id); save(); },
-      competitions: () => wait(hasCenter('club') ? db.competitions.slice().sort((a, b) => (a.date + (a.time || '')).localeCompare(b.date + (b.time || ''))) : []),
-      async saveCompetition(c, athletes) {
+      competitions: () => wait(hasCenter('club') ? db.competitions.slice().sort((a, b) => a.date.localeCompare(b.date)).map((c) => shapeComp(c, c.groups || [], c.entries || [])) : []),
+      async saveCompetition(c) {
         needAdmin();
-        const row = { date: c.date, time: c.time || null, name: c.name, kind: c.kind || null, location: c.location || null, notes: c.notes || null, athletes };
+        const row = { date: c.date, season: c.season, name: c.name, kind: c.kind || null, location: c.location || null, notes: c.notes || null };
         if (c.id) { Object.assign(db.competitions.find((x) => x.id === c.id), row); save(); return c.id; }
-        const id = uid(); db.competitions.push(Object.assign({ id, created_by: c.created_by, created_at: nowIso() }, row)); save(); return id;
+        const id = uid(); db.competitions.push(Object.assign({ id, created_by: c.created_by, created_at: nowIso(), groups: [], entries: [] }, row)); save(); return id;
+      },
+      async saveGroup(g, athletes) {
+        needAdmin();
+        const c = db.competitions.find((x) => x.id === g.competition_id);
+        const row = { name: g.name, date: g.date || null, weigh_in: g.weigh_in || null, start_time: g.start_time || null };
+        let id = g.id;
+        if (id) Object.assign(c.groups.find((x) => x.id === id), row); else { id = uid(); c.groups.push(Object.assign({ id }, row)); }
+        const others = c.entries.filter((e) => e.group_id && e.group_id !== id && athletes.includes(e.profile_id));
+        if (others.length) throw new Error('Un atleta ya está en otra tanda de esta competición');
+        c.entries = c.entries.filter((e) => e.group_id !== id && !athletes.includes(e.profile_id)).concat(athletes.map((p) => ({ profile_id: p, group_id: id })));
+        save(); return id;
+      },
+      async deleteGroup(id) {
+        needAdmin(); const c = db.competitions.find((x) => (x.groups || []).some((g) => g.id === id));
+        c.groups = c.groups.filter((g) => g.id !== id); c.entries = c.entries.filter((e) => e.group_id !== id); save();
       },
       async deleteCompetition(id) { needAdmin(); db.competitions = db.competitions.filter((x) => x.id !== id); db.results = db.results.filter((r) => r.competition_id !== id); save(); },
       results: (pid) => wait(db.results.filter((r) => (!pid || r.profile_id === pid) && (isAdmin() || r.profile_id === session))),
       async saveResult(cid, pid, attempts) {
         const c = db.competitions.find((x) => x.id === cid);
+        const e = c && (c.entries || []).find((x) => x.profile_id === pid); const g = e && (c.groups || []).find((x) => x.id === e.group_id);
         const t = new Date(); const td = t.getFullYear() + '-' + String(t.getMonth() + 1).padStart(2, '0') + '-' + String(t.getDate()).padStart(2, '0');
-        if (!isAdmin() && !(pid === session && c && c.athletes.includes(pid) && c.date <= td)) throw new Error('Todavía no puedes poner resultados de esta competición');
+        if (!isAdmin() && !(pid === session && e && ((g && g.date) || c.date) <= td)) throw new Error('Todavía no puedes poner resultados de esta competición');
         const ex = db.results.find((r) => r.competition_id === cid && r.profile_id === pid);
         if (ex) Object.assign(ex, { attempts, updated_at: nowIso() }); else db.results.push({ competition_id: cid, profile_id: pid, attempts, updated_at: nowIso() });
         save();

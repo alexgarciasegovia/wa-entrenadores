@@ -263,3 +263,26 @@ a.btn { text-decoration: none; color: inherit; }
 .section-title.row { display: flex; align-items: center; }
 .section-title .icon-btn { text-transform: none; }
 b.today { color: var(--accent-text); }
+
+/* ---------- tandas, temporadas, perfil centrado y móvil sin desbordes ---------- */
+html, body { overflow-x: hidden; max-width: 100%; }
+.main, .sheet-body { overflow-x: hidden; }
+input, select, textarea { min-width: 0; max-width: 100%; }
+input[type=date], input[type=time] { -webkit-appearance: none; appearance: none; display: block; min-height: 46px; text-align: left; line-height: 1.2; }
+input[type=date]::-webkit-date-and-time-value, input[type=time]::-webkit-date-and-time-value { text-align: left; }
+.row > label.field, .row > .grow { min-width: 0; }
+.grid2 { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 8px; }
+.sel-sm { width: auto; padding: 7px 10px; font-size: 13px; border-radius: 10px; max-width: 100%; }
+.ath-head { display: flex; flex-direction: column; align-items: center; text-align: center; gap: 6px; padding: 6px 0 4px; }
+.ath-head h2 { font-size: 22px; margin: 6px 0 0; word-break: break-word; }
+.stats .wide { grid-column: 1 / -1; }
+.season-title { font-weight: 800; font-size: 15px; margin: 14px 0 8px; color: var(--accent-text); }
+.card.tanda { padding: 12px; }
+.card.tanda.mine { border-color: var(--accent-text); }
+.ath-line { border-top: 1px solid var(--line); margin-top: 8px; padding-top: 8px; }
+.avatar.sm { width: 30px; height: 30px; font-size: 12px; }
+.ath-opt.off { opacity: .5; }
+.seg.vis { display: flex; }
+.seg.vis button { flex: 1; }
+.att-row > span { flex: none; }
+.att-row .seg { flex: none; }
